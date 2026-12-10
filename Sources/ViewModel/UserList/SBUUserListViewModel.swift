@@ -75,6 +75,19 @@ open class SBUUserListViewModel: NSObject {
     private var useCustomizedUsers = false
 
     @SBUAtomic private var isLoading = false
+    /// `resetQuery()` 마다 오른다. 콜백 큐에서 오류를 알리기 직전에 그 사이 초기화가 있었는지 가른다(query 속성은 main에서만 읽는다).
+    @SBUAtomic private var pageGeneration = 0
+    /// 페이지 요청을 시작할 때마다 오른다. 콜백 큐에서 로딩 종료를 알리기 직전에, 그 사이 다음 요청이 시작됐는지 가른다.
+    @SBUAtomic private var pageRequestCount = 0
+    
+    /// 채널 조회 응답과 채널 이벤트를 들어온 순서대로 하나씩 처리한다(`handleChannelLoadResponseInOrder`). 둘 다 `channelLoadResponseLock`으로 지킨다.
+    private let channelLoadResponseLock = NSLock()
+    private var pendingChannelLoadResponses: [(@escaping () -> Void) -> Void] = []
+    private var isHandlingChannelLoadResponse = false
+    
+    /// main 작업 안에서 부른 `loadNextUserList`가 사용자 지정 목록으로 바로 끝날 때 보낼 알림을 모은다. main 에서만 쓴다.
+    /// nil 이면 develop처럼 바로 보낸다. 모은 알림은 그 작업이 develop처럼 Chat 콜백 큐에서 보낸다.
+    private var deferredListNotifications: [() -> Void]?
     
     var userStateChangedHandler: ((SBError?) -> Void)?
     
@@ -151,16 +164,33 @@ open class SBUUserListViewModel: NSObject {
         self.useCustomizedUsers = (users?.count ?? 0) > 0
         
         self.userStateChangedHandler = { [weak self] error in
-            defer { self?.delegates.forEach { $0.shouldUpdateLoadingState(false) } }
             guard let self = self else { return }
             
             if let error = error {
                 self.delegates.forEach { $0.didReceiveError(error, isBlocker: false) }
+                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
                 return
             }
             
-            // If want using your custom user list, filled users with your custom user list.
-            self.loadNextUserList(reset: true, users: self.customizedUsers ?? nil)
+            // 작업 성공 시 목록 다시 불러오기는 main에서 시작하고, 작업 로딩 종료 알림은 고객이 override 하는 지점이라
+            // develop처럼 Chat 콜백 큐에서 그 뒤에 보낸다. main에서 불리면 둘 다 바로 실행된다.
+            // 그 사이 채널 이벤트 등으로 다른 목록 요청이 시작됐으면 그 요청의 로딩 표시를 끄지 않는다.
+            // 사용자 지정 목록이면 목록 알림과 그 로딩 종료도 콜백 큐에서 먼저 보낸다.
+            var checkedRequestCount = 0
+            var listNotifications: () -> Void = {}
+            Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+                guard let self = self else { return false }
+                // If want using your custom user list, filled users with your custom user list.
+                listNotifications = self.deferringListNotifications {
+                    self.loadNextUserList(reset: true, users: self.customizedUsers ?? nil)
+                }
+                checkedRequestCount = self.pageRequestCount
+                return true
+            }, notify: { [weak self] in
+                listNotifications()
+                guard let self = self, checkedRequestCount == self.pageRequestCount else { return }
+                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
+            })
         }
         
         if self.channelType == .group {
@@ -197,22 +227,63 @@ open class SBUUserListViewModel: NSObject {
             guard let self = self else { return }
             
             if let error = error {
-                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
-                self.delegates.forEach { $0.didReceiveError(error, isBlocker: false) }
+                // 성공 응답(main 작업 뒤 콜백 큐 알림)과 같은 길로 보내야 앞 응답의 알림을 앞지르지 않는다.
+                Thread.notifyOnCallbackQueueAfterMain { [weak self] in
+                    self?.delegates.forEach { $0.shouldUpdateLoadingState(false) }
+                    self?.delegates.forEach { $0.didReceiveError(error, isBlocker: false) }
+                }
             } else {
                 let completionHandler: ((BaseChannel?, SBError?) -> Void) = { [weak self] channel, error in
                     guard let self = self else { return }
                     
                     if let error = error {
-                        self.delegates.forEach { $0.didReceiveError(error, isBlocker: false) }
+                        // 앞 응답의 처리가 끝난 뒤, 성공 응답(main 작업 뒤 콜백 큐 알림)과 같은 길로 보낸다.
+                        self.handleChannelLoadResponseInOrder { [weak self] done in
+                            Thread.notifyOnCallbackQueueAfterMain { [weak self] in
+                                defer { done() }
+                                self?.delegates.forEach { $0.didReceiveError(error, isBlocker: false) }
+                            }
+                        }
                     } else if let channel = channel {
-                        self.channel = channel
-                        
-                        let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
-                        self.delegates.forEach { $0.userListViewModel(self, didChangeChannel: channel, withContext: context) }
-                        
-                        // If want using your custom user list, filled users with your custom user list.
-                        self.loadNextUserList(reset: true, users: self.customizedUsers ?? nil)
+                        // 채널 조회 결과는 Chat 콜백 큐에서 온다. channel 대입과 첫 목록 시작은 한 main 블록에서 한다.
+                        // 나눠서 main을 두 번 거치면 연달아 온 두 응답의 대입이 먼저 끝나 앞 응답의 첫 목록이 뒤 채널로 나간다.
+                        // 채널 변경 알림은 고객이 override 하는 지점이라 develop처럼 Chat 콜백 큐에서 보낸다.
+                        // 그래서 콜백 큐가 main이 아니면 첫 목록의 로딩 시작 알림이 채널 변경 알림보다 먼저 온다.
+                        // main에서 불리면 develop 순서(대입, 채널 변경 알림, 첫 목록)대로 바로 실행된다.
+                        // 응답은 들어온 순서대로 하나씩 처리한다. 앞 응답의 채널 변경 알림이 콜백 큐에서 기다리는 사이
+                        // 뒤 응답이 channel 을 바꾸면, 앞 알림을 받은 앱이 VM 으로 부른 작업(운영자 등록 등)이 뒤 채널로 나간다.
+                        self.handleChannelLoadResponseInOrder { [weak self] done in
+                            guard let self = self else { return done() }
+                            if Thread.isMainThread {
+                                defer { done() }
+                                self.channel = channel
+                                let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
+                                self.delegates.forEach { $0.userListViewModel(self, didChangeChannel: channel, withContext: context) }
+                                // If want using your custom user list, filled users with your custom user list.
+                                self.loadNextUserList(reset: true, users: self.customizedUsers ?? nil)
+                                return
+                            }
+                            // 사용자 지정 목록이면 그 목록 알림과 로딩 종료도 develop 순서대로 채널 변경 알림 뒤에 콜백 큐에서 보낸다.
+                            var listNotifications: () -> Void = {}
+                            Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+                                guard let self = self else {
+                                    done()
+                                    return false
+                                }
+                                self.channel = channel
+                                // If want using your custom user list, filled users with your custom user list.
+                                listNotifications = self.deferringListNotifications {
+                                    self.loadNextUserList(reset: true, users: self.customizedUsers ?? nil)
+                                }
+                                return true
+                            }, notify: { [weak self] in
+                                defer { done() }
+                                guard let self = self else { return }
+                                let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
+                                self.delegates.forEach { $0.userListViewModel(self, didChangeChannel: channel, withContext: context) }
+                                listNotifications()
+                            })
+                        }
                     }
                 }
                 
@@ -225,6 +296,39 @@ open class SBUUserListViewModel: NSObject {
                     break
                 }
             }
+        }
+    }
+    
+    /// 채널 조회 응답과 채널 이벤트를 들어온 순서대로 하나씩 처리한다. `handle`은 모든 경로에서 `done`을 한 번 부른다.
+    /// 기다리던 응답은 앞 응답이 끝난 뒤 develop처럼 Chat 콜백 큐에서 처리를 시작한다.
+    private func handleChannelLoadResponseInOrder(_ handle: @escaping (_ done: @escaping () -> Void) -> Void) {
+        channelLoadResponseLock.lock()
+        guard !isHandlingChannelLoadResponse else {
+            pendingChannelLoadResponses.append(handle)
+            channelLoadResponseLock.unlock()
+            return
+        }
+        isHandlingChannelLoadResponse = true
+        channelLoadResponseLock.unlock()
+        handle(makeChannelLoadResponseDone())
+    }
+    
+    private func makeChannelLoadResponseDone() -> () -> Void {
+        return { [weak self] in self?.finishChannelLoadResponse() }
+    }
+    
+    private func finishChannelLoadResponse() {
+        channelLoadResponseLock.lock()
+        guard !pendingChannelLoadResponses.isEmpty else {
+            isHandlingChannelLoadResponse = false
+            channelLoadResponseLock.unlock()
+            return
+        }
+        let next = pendingChannelLoadResponses.removeFirst()
+        channelLoadResponseLock.unlock()
+        let done = makeChannelLoadResponseDone()
+        SendbirdChat.performCompletionHandlerDelegateQueue {
+            next(done)
         }
     }
     
@@ -243,6 +347,7 @@ open class SBUUserListViewModel: NSObject {
         
         guard !self.isLoading else { return }
         self.isLoading = true
+        self.pageRequestCount += 1
         self.delegates.forEach { $0.shouldUpdateLoadingState(true) }
         
         Log.info("[Request] Next user List")
@@ -253,13 +358,11 @@ open class SBUUserListViewModel: NSObject {
             
             self.userList += users
             self.isLoading = false
-            self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
-            self.delegates.forEach { $0.userListViewModel(self, didChangeUsers: self.userList, needsToReload: true) }
+            self.notifyCustomizedUsersLoaded()
         } else if self.useCustomizedUsers, let customizedUsers = self.customizedUsers {
             self.userList += customizedUsers
             self.isLoading = false
-            self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
-            self.delegates.forEach { $0.userListViewModel(self, didChangeUsers: self.userList, needsToReload: true) }
+            self.notifyCustomizedUsersLoaded()
         } else if !self.useCustomizedUsers {
             switch userListType {
             case .members:
@@ -282,6 +385,37 @@ open class SBUUserListViewModel: NSObject {
         }
     }
 
+    /// 사용자 지정 목록을 붙인 뒤 로딩 종료와 목록 변경을 develop 순서로 알린다.
+    /// main 작업이 모으는 중이면(`deferringListNotifications`) 지금 목록 사본으로 미뤄 두고, 보낼 때 그 사이 새 요청이나 초기화가 있었으면 건너뛴다.
+    private func notifyCustomizedUsersLoaded() {
+        guard Thread.isMainThread, self.deferredListNotifications != nil else {
+            self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
+            self.delegates.forEach { $0.userListViewModel(self, didChangeUsers: self.userList, needsToReload: true) }
+            return
+        }
+        let users = self.userList
+        let checkedGeneration = self.pageGeneration
+        let checkedRequestCount = self.pageRequestCount
+        self.deferredListNotifications?.append { [weak self] in
+            guard let self = self else { return }
+            if checkedRequestCount == self.pageRequestCount {
+                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
+            }
+            guard checkedGeneration == self.pageGeneration else { return }
+            self.delegates.forEach { $0.userListViewModel(self, didChangeUsers: users, needsToReload: true) }
+        }
+    }
+    
+    /// main 에서 `work`를 돌리며 그 안의 `loadNextUserList`가 바로 보낼 알림을 모아 돌려준다. 돌려받은 알림은 Chat 콜백 큐에서 부른다.
+    private func deferringListNotifications(_ work: () -> Void) -> () -> Void {
+        let outer = self.deferredListNotifications
+        self.deferredListNotifications = []
+        work()
+        let collected = self.deferredListNotifications ?? []
+        self.deferredListNotifications = outer
+        return { collected.forEach { $0() } }
+    }
+    
     /// This function loads channel member list. (Group channel)
     ///
     /// If you want to call a list of operators, use the `loadNextUserList(reset:members:)` function.
@@ -300,22 +434,9 @@ open class SBUUserListViewModel: NSObject {
             return
         }
         
-        self.memberListQuery?.loadNextPage(completionHandler: { [weak self] members, error in
-            guard let self = self else { return }
-            defer {
-                self.isLoading = false
-                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
-            }
-            
-            if let error = error {
-                self.delegates.forEach { $0.didReceiveError(error) }
-                return
-            }
-            guard let members = members?.sbu_convertUserList() else { return }
-            Log.info("[Response] \(members.count) members")
-
-            self.userList += members
-            self.delegates.forEach { $0.userListViewModel(self, didChangeUsers: self.userList, needsToReload: true) }
+        let query = self.memberListQuery
+        self.requestUserPage(query, completionHandler: { [weak self] users, error in
+            self?.applyUserPage(users, error: error, from: query, currentQuery: { $0.memberListQuery })
         })
     }
     
@@ -338,22 +459,9 @@ open class SBUUserListViewModel: NSObject {
             return
         }
         
-        self.operatorListQuery?.loadNextPage(completionHandler: { [weak self] operators, error in
-            guard let self = self else { return }
-            defer {
-                self.isLoading = false
-                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
-            }
-            
-            if let error = error {
-                self.delegates.forEach { $0.didReceiveError(error) }
-                return
-            }
-            guard let operators = operators?.sbu_convertUserList() else { return }
-            Log.info("[Response] \(operators.count) operators")
-
-            self.userList += operators
-            self.delegates.forEach { $0.userListViewModel(self, didChangeUsers: self.userList, needsToReload: true) }
+        let query = self.operatorListQuery
+        self.requestUserPage(query, completionHandler: { [weak self] users, error in
+            self?.applyUserPage(users, error: error, from: query, currentQuery: { $0.operatorListQuery })
         })
     }
     
@@ -376,22 +484,9 @@ open class SBUUserListViewModel: NSObject {
             return
         }
         
-        self.mutedMemberListQuery?.loadNextPage(completionHandler: { [weak self] members, error in
-            guard let self = self else { return }
-            defer {
-                self.isLoading = false
-                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
-            }
-            
-            if let error = error {
-                self.delegates.forEach { $0.didReceiveError(error) }
-                return
-            }
-            guard let members = members?.sbu_convertUserList() else { return }
-            Log.info("[Response] \(members.count) members")
-
-            self.userList += members
-            self.delegates.forEach { $0.userListViewModel(self, didChangeUsers: self.userList, needsToReload: true) }
+        let query = self.mutedMemberListQuery
+        self.requestUserPage(query, completionHandler: { [weak self] users, error in
+            self?.applyUserPage(users, error: error, from: query, currentQuery: { $0.mutedMemberListQuery })
         })
     }
     
@@ -415,22 +510,13 @@ open class SBUUserListViewModel: NSObject {
             return
         }
         
-        self.mutedParticipantListQuery?.loadNextPage(completionHandler: { [weak self, weak channel] members, error in
-            guard let self = self, let channel = channel else { return }
-            defer {
-                self.isLoading = false
-                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
-            }
-            
-            if let error = error {
-                self.delegates.forEach { $0.didReceiveError(error) }
-                return
-            }
-            guard let members = members?.sbu_convertUserList() else { return }
-            Log.info("[Response] \(members.count) members")
-
-            self.userList += members.sbu_updateOperatorStatus(channel: channel)
-            self.delegates.forEach { $0.userListViewModel(self, didChangeUsers: self.userList, needsToReload: true) }
+        let query = self.mutedParticipantListQuery
+        let channel = self.channel
+        self.requestUserPage(query, completionHandler: { [weak self] users, error in
+            self?.applyUserPage(users, error: error, from: query, currentQuery: { $0.mutedParticipantListQuery }, convert: { users in
+                guard let channel = channel else { return users }
+                return users.sbu_updateOperatorStatus(channel: channel)
+            })
         })
     }
     
@@ -453,22 +539,9 @@ open class SBUUserListViewModel: NSObject {
         }
         
         // return [User]
-        self.bannedUserListQuery?.loadNextPage(completionHandler: { [weak self] users, error in
-            guard let self = self else { return }
-            defer {
-                self.isLoading = false
-                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
-            }
-            
-            if let error = error {
-                self.delegates.forEach { $0.didReceiveError(error) }
-                return
-            }
-            guard let users = users?.sbu_convertUserList() else { return }
-            Log.info("[Response] \(users.count) users")
-
-            self.userList += users
-            self.delegates.forEach { $0.userListViewModel(self, didChangeUsers: self.userList, needsToReload: true) }
+        let query = self.bannedUserListQuery
+        self.requestUserPage(query, completionHandler: { [weak self] users, error in
+            self?.applyUserPage(users, error: error, from: query, currentQuery: { $0.bannedUserListQuery })
         })
     }
     
@@ -491,23 +564,77 @@ open class SBUUserListViewModel: NSObject {
             return
         }
         
-        self.participantListQuery?.loadNextPage(completionHandler: { [weak self, weak channel] participants, error in
-            guard let self = self, let channel = channel else { return }
-            defer {
-                self.isLoading = false
-                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
-            }
-            
-            if let error = error {
-                self.delegates.forEach { $0.didReceiveError(error) }
-                return
-            }
-            guard let participants = participants?.sbu_convertUserList() else { return }
-            Log.info("[Response] \(participants.count) participants")
-
-            self.userList += participants.sbu_updateOperatorStatus(channel: channel)
-            self.delegates.forEach { $0.userListViewModel(self, didChangeUsers: self.userList, needsToReload: true) }
+        let query = self.participantListQuery
+        let channel = self.channel
+        self.requestUserPage(query, completionHandler: { [weak self] users, error in
+            self?.applyUserPage(users, error: error, from: query, currentQuery: { $0.participantListQuery }, convert: { users in
+                guard let channel = channel else { return users }
+                return users.sbu_updateOperatorStatus(channel: channel)
+            })
         })
+    }
+    
+    /// 페이지 요청을 보낸다. 응답은 Chat 콜백 큐에서 온다.
+    /// query 타입이 final 이라, 테스트가 응답을 보낼 큐와 순서를 정하도록 요청만 따로 둔다.
+    func requestUserPage(_ query: AnyObject?, completionHandler: @escaping ([User]?, SBError?) -> Void) {
+        switch query {
+        case let query as MemberListQuery: query.loadNextPage { completionHandler($0, $1) }
+        case let query as OperatorListQuery: query.loadNextPage { completionHandler($0, $1) }
+        case let query as MutedUserListQuery: query.loadNextPage { completionHandler($0, $1) }
+        case let query as BannedUserListQuery: query.loadNextPage { completionHandler($0, $1) }
+        case let query as ParticipantListQuery: query.loadNextPage { completionHandler($0, $1) }
+        default: break
+        }
+    }
+    
+    /// 페이지 응답을 반영한다. 응답은 Chat 콜백 큐에서 오므로 main에서 지금 query의 응답인지 먼저 가르고 목록을 바꾼다.
+    /// 그 사이 목록을 초기화했으면(query 교체) 로딩, 오류, 목록 모두 건드리지 않는다. 초기화가 로딩을 풀고 새 요청을 시작한다.
+    /// 오류, 목록, 로딩 종료 알림은 고객이 override 하는 지점이라 develop처럼 Chat 콜백 큐에서 develop 순서
+    /// (오류 또는 목록 알림 → 로딩 종료)로 보낸다. 보내기 전과 목록 알림 뒤에 그 사이 초기화가 없었는지 다시 본다.
+    private func applyUserPage(
+        _ users: [User]?,
+        error: SBError?,
+        from query: AnyObject?,
+        currentQuery: @escaping (SBUUserListViewModel) -> AnyObject?,
+        convert: @escaping ([SBUUser]) -> [SBUUser] = { $0 }
+    ) {
+        // main에서 확인할 때의 초기화 횟수. 콜백 큐에서 알리기 전에 다시 비교한다.
+        var checkedGeneration = 0
+        var checkedRequestCount = 0
+        var changedUsers: [SBUUser]?
+        Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+            guard let self = self, let query = query, query === currentQuery(self) else { return false }
+            checkedGeneration = self.pageGeneration
+            checkedRequestCount = self.pageRequestCount
+            self.isLoading = false
+            
+            guard error == nil else { return true }
+            if let users = Self.convertPageUsers(users) {
+                Log.info("[Response] \(users.count) users")
+                self.userList += convert(users)
+                changedUsers = self.userList
+            }
+            return true
+        }, notify: { [weak self] in
+            guard let self = self else { return }
+            if checkedGeneration != self.pageGeneration {
+                // 그 사이 초기화했다. 옛 오류와 목록은 알리지 않는다.
+            } else if let error = error {
+                self.delegates.forEach { $0.didReceiveError(error) }
+            } else if let changedUsers = changedUsers {
+                self.delegates.forEach { $0.userListViewModel(self, didChangeUsers: changedUsers, needsToReload: true) }
+            }
+            // 그 사이(목록 알림 안 포함) 새 요청이 시작돼 로딩 중이면 그 로딩 표시를 끄지 않는다.
+            // 새 요청 없이 초기화만 했으면 로딩 중인 것이 없으니 끈다(초기화는 이미 풀린 로딩을 알리지 않는다).
+            guard checkedRequestCount == self.pageRequestCount else { return }
+            self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
+        })
+    }
+    
+    /// 멤버 응답은 멤버로 바꿔야 역할과 mute 상태가 남는다.
+    static func convertPageUsers(_ users: [User]?) -> [SBUUser]? {
+        if let members = users as? [Member] { return members.sbu_convertUserList() }
+        return users?.sbu_convertUserList()
     }
     
     /// This function pre-loads user list.
@@ -531,10 +658,26 @@ open class SBUUserListViewModel: NSObject {
     
     /// This function resets the user list.
     public func resetUserList(channel: BaseChannel? = nil) {
+        // 채널 이벤트(운영자, mute, 차단, 참여 변경)는 Chat 콜백 큐에서 온다. channel 대입과 목록 비우기, 다시 불러오기는 main에서 한다.
+        // 사용자 지정 목록의 목록 알림과 로딩 종료는 develop처럼 Chat 콜백 큐에서 보낸다. main에서 불리면 모두 바로 실행된다.
+        var listNotifications: () -> Void = {}
+        Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+            guard let self = self else { return false }
+            listNotifications = self.resetUserListOnMain(channel: channel)
+            return true
+        }, notify: {
+            listNotifications()
+        })
+    }
+    
+    /// main 에서 채널을 바꾸고 목록을 다시 불러온다. 사용자 지정 목록의 알림은 보내지 않고 돌려준다.
+    private func resetUserListOnMain(channel: BaseChannel?) -> () -> Void {
         if let channel = channel {
             self.channel = channel
         }
-        self.loadNextUserList(reset: true, users: self.customizedUsers)
+        return self.deferringListNotifications {
+            self.loadNextUserList(reset: true, users: self.customizedUsers)
+        }
     }
     
     // MARK: - Query related
@@ -568,6 +711,11 @@ open class SBUUserListViewModel: NSObject {
     }
     
     public func resetQuery() {
+        // query를 비우면 진행 중인 페이지 요청은 무효다(응답은 버린다). 로딩도 풀어 새 요청이 바로 시작되게 한다.
+        // 상태를 다 비운 뒤 알린다. 알림 안에서 다시 초기화해 새 요청이 시작돼도 이 함수가 그 query와 목록을 덮지 않는다.
+        self.pageGeneration += 1
+        let wasLoading = self.isLoading
+        self.isLoading = false
         self.memberListQuery = nil
         self.operatorListQuery = nil
         self.mutedMemberListQuery = nil
@@ -575,6 +723,9 @@ open class SBUUserListViewModel: NSObject {
         self.bannedUserListQuery = nil
         self.participantListQuery = nil
         self.userList = []
+        if wasLoading {
+            self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
+        }
     }
     
     // MARK: - Channel actions
@@ -667,42 +818,62 @@ open class SBUUserListViewModel: NSObject {
     }
 }
 
-// MARK: - GroupChannelDelegate
+// MARK: - BaseChannelDelegate
 extension SBUUserListViewModel: BaseChannelDelegate {
     public func channel(_ channel: BaseChannel, userWasMuted user: RestrictedUser) {
-        guard self.isCurrentChannel(channel.channelURL),
-              self.userListType != .members,
-              self.userListType != .participants else { return }
-        self.resetUserList(channel: channel)
+        self.reloadListAfterChannelEvent(channel)
     }
+
     public func channel(_ channel: BaseChannel, userWasUnmuted user: User) {
-        guard self.isCurrentChannel(channel.channelURL),
-              self.userListType != .members,
-              self.userListType != .participants else { return }
-        self.resetUserList(channel: channel)
+        self.reloadListAfterChannelEvent(channel)
     }
+
     public func channelDidUpdateOperators(_ channel: BaseChannel) {
-        guard self.isCurrentChannel(channel.channelURL),
-              self.userListType != .members,
-              self.userListType != .participants else { return }
-        self.resetUserList(channel: channel)
+        self.reloadListAfterChannelEvent(channel)
     }
+
     public func channel(_ channel: BaseChannel, userWasBanned user: RestrictedUser) {
-        guard self.isCurrentChannel(channel.channelURL),
-              self.userListType != .members,
-              self.userListType != .participants else { return }
-        self.resetUserList(channel: channel)
+        self.reloadListAfterChannelEvent(channel)
     }
+
     public func channel(_ channel: BaseChannel, userWasUnbanned user: User) {
-        guard self.isCurrentChannel(channel.channelURL),
-              self.userListType != .members,
-              self.userListType != .participants else { return }
-        self.resetUserList(channel: channel)
+        self.reloadListAfterChannelEvent(channel)
     }
-    
+
     public func channelWasDeleted(_ channelURL: String, channelType: ChannelType) {
-        guard self.isCurrentChannel(channelURL) else { return }
-        self.delegates.forEach { $0.userListViewModel(self, shouldDismissForUserList: nil) }
+        // 현재 채널 판정은 main에서 하고, 공개 화면 닫기 알림은 기존 Chat 콜백 큐에서 보낸다.
+        // 채널 조회 응답과 같은 순서 대기열에서 처리해, 앞서 온 조회 응답의 채널 대입보다 먼저 판정하지 않는다.
+        self.handleChannelLoadResponseInOrder { [weak self] done in
+            Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+                guard let self = self, self.isCurrentChannel(channelURL) else {
+                    done()
+                    return false
+                }
+                return true
+            }, notify: { [weak self] in
+                defer { done() }
+                guard let self = self else { return }
+                self.delegates.forEach { $0.userListViewModel(self, shouldDismissForUserList: nil) }
+            })
+        }
+    }
+
+    private func reloadListAfterChannelEvent(_ channel: BaseChannel, affectsMembership: Bool = false) {
+        // 채널 대입과 같은 main에서 이벤트를 확인해야 대기 중인 채널 교체보다 먼저 판정하지 않는다.
+        // 채널 조회 응답과 같은 순서 대기열에서 처리해, 앞서 온 조회 응답의 채널 대입 뒤에 판정한다.
+        // 사용자 지정 목록의 목록 알림과 로딩 종료는 develop처럼 Chat 콜백 큐에서 보낸다.
+        self.handleChannelLoadResponseInOrder { [weak self] done in
+            var listNotifications: () -> Void = {}
+            Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+                guard let self = self, self.isCurrentChannel(channel.channelURL) else { return true }
+                guard affectsMembership || (self.userListType != .members && self.userListType != .participants) else { return true }
+                listNotifications = self.resetUserListOnMain(channel: channel)
+                return true
+            }, notify: {
+                defer { done() }
+                listNotifications()
+            })
+        }
     }
 
     // channel delegate는 모든 채널의 이벤트를 받는다. 다른 채널의 이벤트로 목록을 비우거나 채널을 바꾸지 않는다.
@@ -711,15 +882,14 @@ extension SBUUserListViewModel: BaseChannelDelegate {
     }
 }
 
+// MARK: - GroupChannelDelegate
 extension SBUUserListViewModel: GroupChannelDelegate {
     open func channel(_ channel: GroupChannel, userDidJoin user: User) {
-        guard self.isCurrentChannel(channel.channelURL) else { return }
-        self.resetUserList(channel: channel)
+        self.reloadListAfterChannelEvent(channel, affectsMembership: true)
     }
-    
+
     open func channel(_ channel: GroupChannel, userDidLeave user: User) {
-        guard self.isCurrentChannel(channel.channelURL) else { return }
-        self.resetUserList(channel: channel)
+        self.reloadListAfterChannelEvent(channel, affectsMembership: true)
     }
 }
 

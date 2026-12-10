@@ -18,7 +18,7 @@ public class SBUPendingMessageManager {
     
     private init() { }
     
-    // 전송(main)과 전송 completion(Chat 콜백 큐)이 같은 딕셔너리를 고치므로 lock 안에서만 읽고 쓴다.
+    // 전송 요청과 Chat 콜백 큐의 전송 결과가 같은 딕셔너리를 고치므로 lock 안에서만 읽고 쓴다.
     private let lock = NSLock()
     
     // 테스트가 저장소를 고치는 도중에 멈춰 세워, 다른 thread의 접근이 끼어드는지 보는 지점이다. 배포 코드에서는 nil이다.
@@ -42,6 +42,8 @@ public class SBUPendingMessageManager {
     private var pendingThreadMessages: [String: [String: BaseMessage]] = [:]
     /// message requestId : file params
     private var pendingThreadFileInfos: [String: FileMessageCreateParams] = [:]
+    
+    private var connectedUserId: String?
     
     /// Adds a `FileMessageCreateParams` to the pending file info list.
     ///
@@ -151,5 +153,19 @@ public class SBUPendingMessageManager {
         pendingDict?.removeValue(forKey: requestId)
         self.pendingFileInfos.removeValue(forKey: requestId)
         self.pendingMessages[channelURL] = pendingDict
+    }
+    
+    // 저장소는 채널 URL로만 찾으므로 다른 사용자가 접속하면 이전 사용자의 메시지가 보이고 재전송된다.
+    // 같은 사용자가 다시 접속할 때는 실패한 파일 메시지의 이미지와 재전송 Data가 필요하므로 남긴다.
+    func removeAllIfUserChanged(connectedUserId userId: String) {
+        self.lockStore()
+        defer { self.lock.unlock() }
+        let previousUserId = self.connectedUserId
+        self.connectedUserId = userId
+        guard let previousUserId = previousUserId, previousUserId != userId else { return }
+        self.pendingMessages.removeAll()
+        self.pendingFileInfos.removeAll()
+        self.pendingThreadMessages.removeAll()
+        self.pendingThreadFileInfos.removeAll()
     }
 }

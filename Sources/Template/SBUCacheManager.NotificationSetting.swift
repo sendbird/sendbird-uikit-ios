@@ -97,10 +97,12 @@ extension SBUCacheManager {
                 Thread.executeOnMain { completionHandler(memoryCache) }
                 return
             }
+            let generation = self.memoryCache.generation
             self.diskCache.loadThemeMode { value in
                 Thread.executeOnMain {
                     // Keep the restored value in memory so per-cell reads never enter `diskQueue.sync`.
-                    self.memoryCache.themeMode = value
+                    // 읽는 사이 초기화나 저장이 있었으면 메모리에 넣지 않는다.
+                    self.memoryCache.storeThemeModeIfUnchanged(value, since: generation)
                     completionHandler(value)
                 }
             }
@@ -154,11 +156,20 @@ extension SBUCacheManager {
         }
         
         // MARK: theme mode
+        /// 테스트 전용: 디스크에서 읽은 값을 메모리에 넣기 직전에 불린다. 읽기와 저장, 초기화가 겹치는 순서를 고정한다. 앱에서는 늘 nil 이다.
+        static var willStoreThemeModeReadFromDisk: (() -> Void)?
+        
         static func loadThemeMode() -> String {
             if let memoryCache = self.memoryCache.themeMode {
                 return memoryCache
             } else {
-                return self.diskCache.loadThemeMode()
+                // 알림 셀은 그릴 때마다 읽는다. 디스크에서 읽은 값을 메모리에 두어 다음 셀이 디스크 큐를 기다리지 않게 한다.
+                // 읽는 사이 초기화나 저장이 있었으면 메모리에 넣지 않는다(지운 값이 되살아나지 않게).
+                let generation = self.memoryCache.generation
+                let value = self.diskCache.loadThemeMode()
+                self.willStoreThemeModeReadFromDisk?()
+                self.memoryCache.storeThemeModeIfUnchanged(value, since: generation)
+                return value
             }
         }
         
@@ -181,6 +192,8 @@ extension SBUCacheManager {
         let fileManager = FileManager.default
         let cacheType: String
         let diskQueue = DispatchQueue(label: "\(SBUConstant.bundleIdentifier).queue.diskcache.theme")
+        /// 초기화 전에 접수된 쓰기가 초기화 뒤 새 폴더에 쓰지 않게 막는다.
+        let resetGate = SBUDiskCacheResetGate()
         
         let lastUpdatedTimeKey = "sbu_global_notification_settings_updated_at"
         let themeModeKey = "sbu_global_notification_settings_theme_mode"
@@ -193,6 +206,14 @@ extension SBUCacheManager {
                 try self.createDirectoryIfNeeded()
             } catch {
                 Log.error(error.localizedDescription)
+            }
+            
+            // 이전 실행이 지우지 못한 옮긴 폴더와 임시 파일을 지운다.
+            let cachePath = self.cachePathURL()
+            let cacheType = self.cacheType
+            let fileManager = self.fileManager
+            self.diskQueue.async {
+                fileManager.sbu_removeDetachedCacheDirectories(nextTo: cachePath, cacheType: cacheType)
             }
         }
         
@@ -282,11 +303,12 @@ extension SBUCacheManager {
         
         func set(themes: [SBUNotificationChannelManager.GlobalNotificationSettings.Theme]) {
             // Encoding runs on `diskQueue` too, so the caller thread does no JSON work.
+            let generation = self.resetGate.currentGeneration
             diskQueue.async {
                 for theme in themes {
                     do {
                         let data = try JSONEncoder().encode(theme)
-                        self.write(key: theme.key, data: data as NSData)
+                        self.write(key: theme.key, data: data as NSData, generation: generation)
                     } catch {
                         Log.error("Failed to save theme to disk cache: \(error)")
                     }
@@ -296,34 +318,42 @@ extension SBUCacheManager {
         
         func set(key: String, data: NSData, completionHandler: SBUCacheCompletionHandler? = nil) {
             // async: the caller (connect flow on the main thread) must not wait for the file write.
+            let generation = self.resetGate.currentGeneration
             diskQueue.async {
-                self.write(key: key, data: data, completionHandler: completionHandler)
+                self.write(key: key, data: data, generation: generation, completionHandler: completionHandler)
             }
         }
         
         /// Writes one file. Must be called on `diskQueue`. `completionHandler` is called on the main thread.
-        private func write(key: String, data: NSData, completionHandler: SBUCacheCompletionHandler? = nil) {
+        /// `generation` 뒤로 초기화가 있었으면 쓰지 않고 `completionHandler`에 nil을 넘긴다.
+        private func write(
+            key: String,
+            data: NSData,
+            generation: Int,
+            completionHandler: SBUCacheCompletionHandler? = nil
+        ) {
             let filePath = URL(fileURLWithPath: self.pathForKey(key))
-            
-            do {
-                let subPath = filePath.deletingLastPathComponent()
-                try self.fileManager.createDirectory(
-                    atPath: subPath.path,
-                    withIntermediateDirectories: true,
-                    attributes: nil
-                )
-            } catch {
-                Log.error(error.localizedDescription)
-                Thread.executeOnMain {
+            let didWrite = self.resetGate.writeFile(
+                data as Data,
+                to: filePath,
+                temporaryURL: self.temporaryFileURL(),
+                ifStillAt: generation
+            )
+            Thread.executeOnMain {
+                if didWrite {
+                    completionHandler?(filePath, data)
+                } else {
                     completionHandler?(nil, nil)
                 }
-                return
             }
-            
-            data.write(to: filePath, atomically: true)
-            Thread.executeOnMain {
-                completionHandler?(filePath, data)
-            }
+        }
+        
+        /// 새 임시 파일 경로. 캐시 폴더와 같은 볼륨(Caches)이고, 초기화로 옮겨지는 캐시 폴더 밖이다.
+        /// 이름은 `<cacheType>.sbu-cache-writing-<UUID>`로, 남은 것은 초기화와 시작 때 디스크 큐에서 지운다.
+        func temporaryFileURL() -> URL {
+            let cachesDirectory = self.cachePathURL().deletingLastPathComponent()
+            let name = "\(self.cacheType).\(SBUDiskCacheResetGate.temporaryPrefix)\(UUID().uuidString)"
+            return cachesDirectory.appendingPathComponent(name)
         }
         
         func remove(key: String) {
@@ -339,14 +369,24 @@ extension SBUCacheManager {
         }
         
         func removePath() {
-            diskQueue.sync {
-                do {
-                    let path = self.cachePathURL()
-                    let fileManager = self.fileManager
-                    try fileManager.removeItem(at: path)
-                } catch {
-                    Log.error("Could not remove path: \(error)")
+            // 공개 초기화 API와 연결 끊기가 main에서 부른다. 디스크 큐를 기다리지 않는다.
+            // 반환 전에 캐시 폴더를 다른 이름으로 옮겨, 반환 직후 앱이 종료돼도 다음 실행이 옛 파일을 읽지 않게 한다.
+            // 옮긴 폴더는 디스크 큐에서 지운다. 옮기지 못했으면 디스크 큐에서 폴더를 지운다(develop은 부른 스레드에서 기다려 지웠다).
+            // 이 삭제는 초기화 뒤에 접수된 쓰기보다 먼저 돈다(직렬 큐).
+            let path = self.cachePathURL()
+            var detached = false
+            self.resetGate.reset {
+                detached = self.fileManager.sbu_detachCacheDirectory(at: path, cacheType: self.cacheType)
+            }
+            diskQueue.async {
+                if !detached {
+                    do {
+                        try self.fileManager.removeItem(at: path)
+                    } catch {
+                        Log.error("Could not remove path: \(error)")
+                    }
                 }
+                self.fileManager.sbu_removeDetachedCacheDirectories(nextTo: path, cacheType: self.cacheType)
             }
         }
         
@@ -370,6 +410,8 @@ extension SBUCacheManager {
         // MARK: updated time
         /// Must be called on `diskQueue`.
         private func readLastUpdatedTime() -> Int64 {
+            // 옛 UserDefaults 값을 옮겨 쓸 때 이 블록 시작 뒤 초기화가 있었는지 가른다(읽기 전에 읽어 둔다).
+            let generation = self.resetGate.currentGeneration
             let cachePathURL = cachePathURL()
             let filePath = cachePathURL.appendingPathComponent(lastUpdatedTimeKey)
             guard let retrievedString = try? String(contentsOf: filePath, encoding: .utf8),
@@ -378,7 +420,7 @@ extension SBUCacheManager {
                 if storedValue != 0 {
                     // for backward
                     UserDefaults.standard.removeObject(forKey: lastUpdatedTimeKey)
-                    self.writeLastUpdatedTime(storedValue)
+                    self.writeLastUpdatedTime(storedValue, generation: generation)
                     return storedValue
                 }
                 return 0
@@ -400,34 +442,34 @@ extension SBUCacheManager {
             }
         }
         
-        /// Writes inline. Must be called on `diskQueue`.
-        private func writeLastUpdatedTime(_ value: Int64) {
-            do {
-                try self.createDirectoryIfNeeded()
-                let cachePathURL = cachePathURL()
-                let filePath = cachePathURL.appendingPathComponent(lastUpdatedTimeKey)
-                let valueString = "\(value)"
-
-                try valueString.write(to: filePath, atomically: true, encoding: .utf8)
-            } catch {
-                Log.error("Error writing to file: lastUpdatedTimeKey value")
-            }
+        /// Writes inline. Must be called on `diskQueue`. `generation` 뒤로 초기화가 있었으면 쓰지 않는다.
+        private func writeLastUpdatedTime(_ value: Int64, generation: Int) {
+            let filePath = self.cachePathURL().appendingPathComponent(lastUpdatedTimeKey)
+            _ = self.resetGate.writeFile(
+                Data("\(value)".utf8),
+                to: filePath,
+                temporaryURL: self.temporaryFileURL(),
+                ifStillAt: generation
+            )
         }
 
         func saveLastUpdatedTime(_ value: Int64) {
-            self.diskQueue.async { self.writeLastUpdatedTime(value) }
+            let generation = self.resetGate.currentGeneration
+            self.diskQueue.async { self.writeLastUpdatedTime(value, generation: generation) }
         }
         
         // MARK: theme mode
         /// Must be called on `diskQueue`.
         private func readThemeMode() -> String {
+            // 옛 UserDefaults 값을 옮겨 쓸 때 이 블록 시작 뒤 초기화가 있었는지 가른다(읽기 전에 읽어 둔다).
+            let generation = self.resetGate.currentGeneration
             let cachePathURL = cachePathURL()
             let filePath = cachePathURL.appendingPathComponent(themeModeKey)
             guard let retrievedString = try? String(contentsOf: filePath, encoding: .utf8) else {
                 if let storedValue = UserDefaults.standard.string(forKey: themeModeKey) {
                     // for backward
                     UserDefaults.standard.removeObject(forKey: themeModeKey)
-                    self.writeThemeMode(storedValue)
+                    self.writeThemeMode(storedValue, generation: generation)
                     return storedValue
                 }
                 return "default"
@@ -449,20 +491,20 @@ extension SBUCacheManager {
             }
         }
         
-        /// Writes inline. Must be called on `diskQueue`.
-        private func writeThemeMode(_ value: String) {
-            do {
-                try self.createDirectoryIfNeeded()
-                let cachePathURL = cachePathURL()
-                let filePath = cachePathURL.appendingPathComponent(themeModeKey)
-                try value.write(to: filePath, atomically: true, encoding: .utf8)
-            } catch {
-                Log.error("Error writing to file: themeModeKey value")
-            }
+        /// Writes inline. Must be called on `diskQueue`. `generation` 뒤로 초기화가 있었으면 쓰지 않는다.
+        private func writeThemeMode(_ value: String, generation: Int) {
+            let filePath = self.cachePathURL().appendingPathComponent(themeModeKey)
+            _ = self.resetGate.writeFile(
+                Data(value.utf8),
+                to: filePath,
+                temporaryURL: self.temporaryFileURL(),
+                ifStillAt: generation
+            )
         }
 
         func saveThemeMode(_ value: String) {
-            self.diskQueue.async { self.writeThemeMode(value) }
+            let generation = self.resetGate.currentGeneration
+            self.diskQueue.async { self.writeThemeMode(value, generation: generation) }
         }
         
         // MARK: Reset
@@ -479,6 +521,18 @@ extension SBUCacheManager {
         private var _lastUpdatedTime: Int64?
         private var _themeMode: String?
         private var _themeList: [String: SBUNotificationChannelManager.GlobalNotificationSettings.Theme]?
+        /// 초기화할 때마다 오른다. 디스크 읽기가 끝났을 때 그 사이 초기화가 있었는지 가른다.
+        private var _generation = 0
+        
+        var generation: Int { self.locked { self._generation } }
+        
+        /// 메모리에 값이 없고 `generation` 뒤로 초기화가 없었을 때만 디스크에서 읽은 테마 모드를 넣는다.
+        func storeThemeModeIfUnchanged(_ value: String, since generation: Int) {
+            self.locked {
+                guard self._generation == generation, self._themeMode == nil else { return }
+                self._themeMode = value
+            }
+        }
         
         var lastUpdatedTime: Int64? {
             get { self.locked { self._lastUpdatedTime } }
@@ -529,6 +583,7 @@ extension SBUCacheManager {
         // MARK: Reset
         func resetCache() {
             self.locked {
+                self._generation += 1
                 self._lastUpdatedTime = nil
                 self._themeMode = nil
                 self._themeList = nil

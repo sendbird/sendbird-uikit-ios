@@ -446,17 +446,21 @@ class SBUChatNotificationChannelViewModel: NSObject {
         self.createCollectionIfNeeded(startingPoint: startingPoint ?? .max)
         self.clearNotificationList()
         
-        self.notificationCollection?.startCollection(
+        // 결과가 올 때 이 컬렉션이 이미 바뀌었으면 이전 요청의 늦은 결과이므로 버린다.
+        let collection = self.notificationCollection
+        collection?.startCollection(
             initPolicy: initPolicy,
             cacheResultHandler: { [weak self] cacheResult, error in
                 // 오류 알림은 고객이 받는 지점(didReceiveError override, errorHandler)이라 develop처럼 Chat 콜백 큐에서 먼저 보낸다.
-                if let error = error {
+                // dispose한 이전 컬렉션의 대기 요청은 collectionDisposed로 끝난다. 이미 새 컬렉션으로 바뀐 뒤라 앱에 알리지 않는다.
+                if let error = error, error.code != ChatError.collectionDisposed.rawValue {
                     self?.delegate?.didReceiveError(error, isBlocker: false)
                 }
                 // Chat 콜백 큐를 바꾼 앱에서는 이 응답이 백그라운드에서 온다. 첫 목록 반영은 main에서 처리한다.
                 // main에서 불리면 지금처럼 바로 실행된다.
                 Thread.executeOnMain { [weak self] in
                     guard let self = self else { return }
+                    guard self.notificationCollection === collection else { return }
                     defer {
                         self.displaysLocalCachedListFirst = false
                     }
@@ -475,13 +479,15 @@ class SBUChatNotificationChannelViewModel: NSObject {
             }, apiResultHandler: { [weak self] apiResult, error in
                 // 오류 알림은 고객이 받는 지점이라 develop처럼 Chat 콜백 큐에서 먼저 보낸다.
                 // ignore error if using local caching
-                if let error = error, !SendbirdChat.isLocalCachingEnabled {
+                // dispose한 이전 컬렉션의 대기 요청은 collectionDisposed로 끝난다. 이미 새 컬렉션으로 바뀐 뒤라 앱에 알리지 않는다.
+                if let error = error, error.code != ChatError.collectionDisposed.rawValue, !SendbirdChat.isLocalCachingEnabled {
                     self?.delegate?.didReceiveError(error, isBlocker: false)
                 }
                 // Chat 콜백 큐를 바꾼 앱에서는 이 응답이 백그라운드에서 온다. 첫 목록 반영은 main에서 처리한다.
                 // main에서 불리면 지금처럼 바로 실행된다.
                 Thread.executeOnMain { [weak self] in
                     guard let self = self else { return }
+                    guard self.notificationCollection === collection else { return }
 
                     guard error == nil else {
                         self.isInitialLoading = false
@@ -510,7 +516,8 @@ class SBUChatNotificationChannelViewModel: NSObject {
         
         notificationCollection.loadPrevious { [weak self] notifications, error in
             // 오류 알림은 고객이 받는 지점이라 develop처럼 Chat 콜백 큐에서 먼저 보낸다. lock은 그 뒤 main에서 푼다.
-            if let error = error {
+            // dispose한 이전 컬렉션의 대기 요청은 collectionDisposed로 끝난다. 이미 새 컬렉션으로 바뀐 뒤라 앱에 알리지 않는다.
+            if let error = error, error.code != ChatError.collectionDisposed.rawValue {
                 self?.delegate?.didReceiveError(error, isBlocker: false)
             }
             // Chat 콜백 큐를 바꾼 앱에서는 페이지 응답이 백그라운드에서 온다. 스크롤 갱신과 목록 반영은 main에서 처리한다.
@@ -521,6 +528,7 @@ class SBUChatNotificationChannelViewModel: NSObject {
                     self.prevLock.unlock()
                 }
 
+                guard self.notificationCollection === notificationCollection else { return }
                 guard error == nil else { return }
 
                 guard let notifications = notifications, !notifications.isEmpty else { return }
@@ -551,7 +559,8 @@ class SBUChatNotificationChannelViewModel: NSObject {
         
         notificationCollection.loadNext { [weak self] notifications, error in
             // 오류 알림은 고객이 받는 지점이라 develop처럼 Chat 콜백 큐에서 먼저 보낸다. lock과 로딩 표시는 그 뒤 main에서 푼다.
-            if let error = error {
+            // dispose한 이전 컬렉션의 대기 요청은 collectionDisposed로 끝난다. 이미 새 컬렉션으로 바뀐 뒤라 앱에 알리지 않는다.
+            if let error = error, error.code != ChatError.collectionDisposed.rawValue {
                 self?.delegate?.didReceiveError(error, isBlocker: false)
             }
             // Chat 콜백 큐를 바꾼 앱에서는 페이지 응답이 백그라운드에서 온다. 스크롤 갱신과 목록 반영은 main에서 처리한다.
@@ -563,6 +572,7 @@ class SBUChatNotificationChannelViewModel: NSObject {
                     self.isLoadingNext = false
                 }
 
+                guard self.notificationCollection === notificationCollection else { return }
                 guard error == nil else { return }
                 guard let notifications = notifications else { return }
 
@@ -748,6 +758,8 @@ class SBUChatNotificationChannelViewModel: NSObject {
     private func createCollectionIfNeeded(startingPoint: Int64) {
         // GroupChannel only
         guard let channel = self.channel else { return }
+        // 다시 불러올 때 이전 컬렉션이 살아 있으면 늦은 결과와 이벤트가 새 목록을 덮으므로 먼저 dispose한다.
+        self.notificationCollection?.dispose()
         self.notificationCollection = SendbirdChat.createMessageCollection(
             channel: channel,
             startingPoint: startingPoint,
@@ -855,6 +867,8 @@ extension SBUChatNotificationChannelViewModel: MessageCollectionDelegate {
         // (수정 뒤 삭제처럼 이어 온 콜백의 목록 변경 순서가 뒤집히지 않게). main에서 불리면 지금처럼 바로 실행된다.
         Thread.executeOnMain { [weak self] in
             guard let self = self else { return }
+            // dispose한 이전 컬렉션이 보낸 콜백은 지금 목록과 맞지 않으므로 버린다.
+            guard collection === self.notificationCollection else { return }
             // -> pending, -> receive new notification
             Log.info("messageCollection addedNotifications : \(messages.count)")
             switch context.source {
@@ -882,6 +896,7 @@ extension SBUChatNotificationChannelViewModel: MessageCollectionDelegate {
         // collection 콜백은 모두 main에서 도착 순서대로 처리한다(addedMessages 주석 참고).
         Thread.executeOnMain { [weak self] in
             guard let self = self else { return }
+            guard collection === self.notificationCollection else { return }
             // pending -> failed, pending -> succeded, failed -> Pending
             Log.info("messageCollection updatedNotifications : \(messages.count)")
 
@@ -908,6 +923,7 @@ extension SBUChatNotificationChannelViewModel: MessageCollectionDelegate {
         // collection 콜백은 모두 main에서 도착 순서대로 처리한다(addedMessages 주석 참고).
         Thread.executeOnMain { [weak self] in
             guard let self = self else { return }
+            guard collection === self.notificationCollection else { return }
             Log.info("messageCollection deletedNotifications : \(messages.count)")
             self.delegate?.chatNotificationChannelViewModel(self, deletedNotifications: messages)
             self.deleteNotificationsInList(notificationIds: messages.compactMap({ $0.messageId }), needReload: true)
@@ -948,8 +964,9 @@ extension SBUChatNotificationChannelViewModel: MessageCollectionDelegate {
         // 시작 위치를 정하려고 화면의 보이는 행을 읽으므로 main에서 해야 한다.
         Thread.executeOnMain { [weak self] in
             guard let self = self else { return }
+            guard collection === self.notificationCollection else { return }
             Log.info("messageCollection didDetectHugeGap")
-            self.notificationCollection?.dispose()
+            // 이 컬렉션은 아래 loadInitialNotifications가 새 컬렉션을 만들 때 dispose한다.
 
             var startingPoint: Int64?
             let indexPathsForStartingPoint = self.dataSource?.chatNotificationChannelViewModel(

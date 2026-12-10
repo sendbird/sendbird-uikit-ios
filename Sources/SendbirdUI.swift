@@ -99,6 +99,7 @@ public class SendbirdUI {
                                   migrationHandler: (() -> Void)? = nil,
                                   completionHandler: @escaping ((_ error: SBError?) -> Void)) {
         SBUGlobals.applicationId = applicationId
+        connectMessageTemplateLogLevel()
         
         // Read canonical level directly from SendbirdLogger.
         let chatLogLevel: SendbirdChatSDK.LogLevel
@@ -217,11 +218,16 @@ public class SendbirdUI {
             Log.info("[Check] Connection status : \(SendbirdChat.getConnectState().rawValue)")
             
             if SendbirdChat.getConnectState() == .open {
+                // 앱이 SendbirdChat.connect 로 직접 접속하면 connectAndUpdates 를 거치지 않으므로 여기서도 사용자를 확인한다.
+                if let userId = SendbirdChat.getCurrentUser()?.userId {
+                    SBUPendingMessageManager.shared.removeAllIfUserChanged(connectedUserId: userId)
+                }
                 completionHandler(SendbirdChat.getCurrentUser(), nil)
             } else {
                 Log.info("currentUser: \(String(describing: SendbirdChat.getCurrentUser()?.userId))")
                 if SendbirdChat.isLocalCachingEnabled,
                    let currentUser = SendbirdChat.getCurrentUser() {
+                    SBUPendingMessageManager.shared.removeAllIfUserChanged(connectedUserId: currentUser.userId)
                     completionHandler(currentUser, nil)
                     SendbirdUI.connectAndUpdates(needToUpdateExtraData: needToUpdateExtraData) { _, _ in }
                 } else {
@@ -258,6 +264,8 @@ public class SendbirdUI {
                 completionHandler(nil, error)
                 return
             }
+            
+            SBUPendingMessageManager.shared.removeAllIfUserChanged(connectedUserId: user.userId)
             
             if let error = error {
                 Log.warning("[Warning] Connection to Sendbird: Succeed but error was occurred: \(error.localizedDescription)")
@@ -366,6 +374,8 @@ public class SendbirdUI {
                 completionHandler(nil, error)
                 return
             }
+            
+            SBUPendingMessageManager.shared.removeAllIfUserChanged(connectedUserId: user.userId)
             
             if let error = error {
                 Log.warning("[Warning] Authentication to Sendbird: Succeed but error was occurred: \(error.localizedDescription)")
@@ -515,6 +525,10 @@ public class SendbirdUI {
             Log.info("[Succeed] Disconnection to Sendbird")
             SBUNotificationChannelManager.resetNotificationSettingCache()
             SBUGlobals.currentUser = nil
+            // 입력 중 버블은 공유 싱글턴에 남아 다음 사용자에게 보이므로 비운다.
+            Thread.executeOnMain {
+                SBUTypingIndicatorMessageManager.shared.typingMessages.removeAll()
+            }
             completionHandler?()
         })
     }

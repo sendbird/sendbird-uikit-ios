@@ -174,12 +174,19 @@ open class SBUOpenChannelViewModel: SBUBaseChannelViewModel {
         // TODO: loading
 //        self.delegate?.shouldUpdateLoadingState(true)
         
-        SendbirdUI.connectIfNeeded { _, error in
+        SendbirdUI.connectIfNeeded { [self] _, error in
             if let error = error {
-                self.delegates.forEach {
-                    $0.didReceiveError(error, isBlocker: true)
+                // 겹친 로드의 다른 응답 처리 중이면 그 처리가 끝난 뒤에 알린다(develop의 응답 순서).
+                // 채널 이벤트, 새로 고침 결과처럼 main을 거친 뒤 Chat 콜백 큐에서 알린다(같은 길이라 도착 순서 유지).
+                self.handleChannelLoadResponseInOrder { [self] done in
+                    Thread.notifyOnCallbackQueueAfterMain { [self] in
+                        self.delegates.forEach {
+                            $0.didReceiveError(error, isBlocker: true)
+                        }
+                        completionHandler?(nil, error)
+                        done()
+                    }
                 }
-                completionHandler?(nil, error)
                 return
             }
             
@@ -190,11 +197,16 @@ open class SBUOpenChannelViewModel: SBUBaseChannelViewModel {
                     return
                 }
                 if let error = error {
-                    Log.error("[Failed] Load channel request: \(error.localizedDescription)")
-                    self.delegates.forEach {
-                        $0.didReceiveError(error, isBlocker: true)
+                    self.handleChannelLoadResponseInOrder { [self] done in
+                        Log.error("[Failed] Load channel request: \(error.localizedDescription)")
+                        Thread.notifyOnCallbackQueueAfterMain { [self] in
+                            self.delegates.forEach {
+                                $0.didReceiveError(error, isBlocker: true)
+                            }
+                            completionHandler?(nil, error)
+                            done()
+                        }
                     }
-                    completionHandler?(nil, error)
                     return
                 }
                 
@@ -203,29 +215,43 @@ open class SBUOpenChannelViewModel: SBUBaseChannelViewModel {
                         completionHandler?(nil, error)
                         return
                     }
-                    if let error = error {
-                        Log.error("[Failed] Enter channel request: \(error.localizedDescription)")
-                        self.delegates.forEach {
-                            $0.baseChannelViewModel(self, shouldDismissForChannel: nil)
+                    // 같은 VM에 로드가 겹치면 앞 응답의 처리(channel 대입, completion, 첫 목록 시작)가 다 끝난 뒤에 이 응답을 처리한다.
+                    self.handleChannelLoadResponseInOrder { [self] done in
+                        if let error = error {
+                            Log.error("[Failed] Enter channel request: \(error.localizedDescription)")
+                            Thread.notifyOnCallbackQueueAfterMain { [self] in
+                                self.delegates.forEach {
+                                    $0.baseChannelViewModel(self, shouldDismissForChannel: nil)
+                                }
+                                completionHandler?(nil, error)
+                                done()
+                            }
+                            return
                         }
-                        completionHandler?(nil, error)
-                        return
+                        
+                        // 채널 전체(description)를 문자열로 만들지 않고 URL만 남긴다.
+                        Log.info("[Succeed] Load channel request: \(channel?.channelURL ?? "")")
+                        // Chat 콜백 큐를 바꾼 앱에서는 이 응답이 백그라운드에서 온다. channel 대입, 새로 고침 시작,
+                        // 첫 목록 시작(목록 비우기)은 main에서 한다. 공개 completion은 develop처럼 Chat 콜백 큐에서, 첫 목록 시작 전에 부른다.
+                        // main에 넘기는 동안 self를 잡아 둔다. 그 사이 화면이 닫혀도 공개 completion은 develop처럼 불린다.
+                        self.executeOnMainThenNotifyErrorOnCallbackQueue({
+                            self.channel = channel
+                            self.refreshChannel()
+                            return true
+                        }, notifyError: { [weak self] in
+                            completionHandler?(channel, nil)
+                            Thread.executeOnMain { [weak self] in
+                                defer { done() }
+                                guard let self = self else { return }
+                                let cachedMessages = self.flushCache(with: [])
+                                self.loadInitialMessages(
+                                    startingPoint: self.startingPoint,
+                                    showIndicator: true,
+                                    initialMessages: cachedMessages
+                                )
+                            }
+                        })
                     }
-                    
-                    // 채널 전체(description)를 문자열로 만들지 않고 URL만 남긴다.
-                    Log.info("[Succeed] Load channel request: \(channel?.channelURL ?? "")")
-                    self.channel = channel
-                    
-                    self.refreshChannel()
-                    
-                    completionHandler?(channel, nil)
-                    
-                    let cachedMessages = self.flushCache(with: [])
-                    self.loadInitialMessages(
-                        startingPoint: self.startingPoint,
-                        showIndicator: true,
-                        initialMessages: cachedMessages
-                    )
                 }
             }
         }
@@ -235,30 +261,42 @@ open class SBUOpenChannelViewModel: SBUBaseChannelViewModel {
         if let channel = self.channel as? OpenChannel {
             channel.refresh { [weak self] error in
                 guard let self = self else { return }
-                if let error = error {
-                    Log.error("[Failed] Load channel request: \(error.localizedDescription)")
-                    
-                    if error.code != CoreError.networkError.rawValue {
-                        self.delegates.forEach {
-                            $0.baseChannelViewModel(self, shouldDismissForChannel: nil)
-                        }
-                    } else {
-                        self.delegates.forEach {
-                            $0.didReceiveError(error, isBlocker: true)
-                        }
-                    }
+                // 채널 이벤트, 로드 결과처럼 main을 거친 뒤 Chat 콜백 큐에서 알린다(같은 길이라 도착 순서 유지).
+                Thread.notifyOnCallbackQueueAfterMain { [self] in
+                    self.notifyRefreshResult(channel: channel, error: error)
                 }
-                
-                Log.info("[Succeed] Refresh channel request")
-                let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
-                self.delegates.forEach {
-                    $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context)
-                }
-
-                self.loadMessageChangeLogs()
             }
         } else if let channelURL = self.channelURL {
             self.loadChannel(channelURL: channelURL)
+        }
+    }
+    
+    private func notifyRefreshResult(channel: OpenChannel, error: SBError?) {
+        if let error = error {
+            Log.error("[Failed] Load channel request: \(error.localizedDescription)")
+            
+            if error.code != CoreError.networkError.rawValue {
+                self.delegates.forEach {
+                    $0.baseChannelViewModel(self, shouldDismissForChannel: nil)
+                }
+            } else {
+                self.delegates.forEach {
+                    $0.didReceiveError(error, isBlocker: true)
+                }
+            }
+        }
+        
+        Log.info("[Succeed] Refresh channel request")
+        let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
+        self.delegates.forEach {
+            $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context)
+        }
+
+        // 첫 목록 여부(initSucceeded)와 목록 작업은 main이 바꾼다. 읽기와 목록 시작도 main에서 한다.
+        // 로드가 새로 고침을 첫 목록 시작보다 먼저 요청하므로, 이 응답이 첫 목록 시작보다 먼저 올 수 있다.
+        // main에서 불리면 지금처럼 바로 실행된다.
+        Thread.executeOnMain { [weak self] in
+            self?.loadMessageChangeLogs()
         }
     }
     
@@ -357,7 +395,7 @@ open class SBUOpenChannelViewModel: SBUBaseChannelViewModel {
             
                 self.updateLastUpdatedTimestamp(messages: messages)
             
-                self.upsertMessagesInList(messages: messages, needReload: true)
+                self.upsertMessagesInList(messages: self.discardingStaleMessages(messages), needReload: true)
             }
         }
     }
@@ -422,7 +460,7 @@ open class SBUOpenChannelViewModel: SBUBaseChannelViewModel {
                         keepsScroll: true
                     )
                 }
-                self.upsertMessagesInList(messages: mergedList ?? messages, needReload: true)
+                self.upsertMessagesInList(messages: self.discardingStaleMessages(mergedList ?? messages), needReload: true)
                 return false
             }, notifyError: { [weak self] in
                 guard let error = error else { return }
@@ -801,7 +839,7 @@ open class SBUOpenChannelViewModel: SBUBaseChannelViewModel {
                     keepsScroll: false
                 )
             }
-            self.upsertMessagesInList(messages: updatedMessages, needReload: true)
+            self.upsertMessagesInList(messages: self.discardingStaleMessages(updatedMessages), needReload: true)
             
         }
         if let deletedMessageIds = deletedMessageIds,
@@ -833,7 +871,7 @@ open class SBUOpenChannelViewModel: SBUBaseChannelViewModel {
                 keepsScroll: true
             )
         }
-        self.upsertMessagesInList(messages: mergedList ?? addedMessages, needReload: true)
+        self.upsertMessagesInList(messages: self.discardingStaleMessages(mergedList ?? addedMessages), needReload: true)
         
         Log.info("Loaded added messages : \(addedMessages.count), hasNext : \(String(describing: self.hasNext))")
         
@@ -1029,6 +1067,8 @@ extension SBUOpenChannelViewModel: OpenChannelDelegate {
             guard let self else { return }
             guard self.channel?.channelURL == channel.channelURL else { return }
             Log.info("Did update message: \(message)")
+            // 맨 아래로 내려가면 캐시를 목록에 합치므로, 캐시에 있는 메시지도 함께 고친다.
+            self.messageCache?.applyChangeLog(updated: [message], deleted: nil)
             self.updateMessagesInList(messages: [message], needReload: true)
         }
     }
@@ -1041,98 +1081,133 @@ extension SBUOpenChannelViewModel: OpenChannelDelegate {
             guard let self else { return }
             guard self.channel?.channelURL == channel.channelURL else { return }
             Log.info("Message was deleted: \(messageId)")
+            self.deletedMessageIds.insert(messageId)
+            self.messageCache?.applyChangeLog(updated: nil, deleted: [messageId])
             self.deleteMessagesInList(messageIds: [messageId], needReload: true)
         }
     }
       
+    /// 채널 이벤트가 지금 채널의 것인지는 channel 대입(채널 로드)과 같은 main에서 판정한다.
+    /// Chat 콜백 큐를 바꾼 앱에서 조회 응답이 main에 대입을 예약한 직후 이벤트가 와도, develop처럼 대입이 끝난 뒤의 channel로 거른다.
+    /// 지금 채널이면 `onMain`을 같은 main 블록에서 하고, 화면 알림(`notify`)은 develop처럼 Chat 콜백 큐에서 보낸다.
+    /// main에서 불리면 모두 바로 실행된다.
+    private func handleEventIfCurrentChannel(
+        _ channelURL: String,
+        onMain: (() -> Void)? = nil,
+        notify: @escaping () -> Void
+    ) {
+        Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+            guard let self = self, self.channel?.channelURL == channelURL else { return false }
+            onMain?()
+            return true
+        }, notify: notify)
+    }
+      
     open override func channelWasChanged(_ channel: BaseChannel) {
-        guard self.channel?.channelURL == channel.channelURL else { return }
         guard let channel = channel as? OpenChannel else { return }
-        self.channel = channel
-        
-        Log.info("Channel was changed, ChannelURL:\(channel.channelURL)")
+        self.handleEventIfCurrentChannel(
+            channel.channelURL,
+            onMain: { [weak self] in
+                self?.channel = channel
+            },
+            notify: { [weak self] in
+                guard let self = self else { return }
+                Log.info("Channel was changed, ChannelURL:\(channel.channelURL)")
 
-        let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
-        self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+                let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
+                self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+            }
+        )
     }
     
     open override func channelWasFrozen(_ channel: BaseChannel) {
-        guard self.channel?.channelURL == channel.channelURL else { return }
         guard let channel = channel as? OpenChannel else { return }
-        Log.info("Channel was frozen, ChannelURL:\(channel.channelURL)")
-        
-        let context = MessageContext(source: .eventChannelFrozen, sendingStatus: .succeeded)
-        self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+        self.handleEventIfCurrentChannel(channel.channelURL) { [weak self] in
+            guard let self = self else { return }
+            Log.info("Channel was frozen, ChannelURL:\(channel.channelURL)")
+            
+            let context = MessageContext(source: .eventChannelFrozen, sendingStatus: .succeeded)
+            self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+        }
     }
     
     open override func channelWasUnfrozen(_ channel: BaseChannel) {
-        guard self.channel?.channelURL == channel.channelURL else { return }
         guard let channel = channel as? OpenChannel else { return }
-        Log.info("Channel was unfrozen, ChannelURL:\(channel.channelURL)")
-        
-        let context = MessageContext(source: .eventChannelUnfrozen, sendingStatus: .succeeded)
-        self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+        self.handleEventIfCurrentChannel(channel.channelURL) { [weak self] in
+            guard let self = self else { return }
+            Log.info("Channel was unfrozen, ChannelURL:\(channel.channelURL)")
+            
+            let context = MessageContext(source: .eventChannelUnfrozen, sendingStatus: .succeeded)
+            self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+        }
     }
     
     open override func channel(_ channel: BaseChannel, userWasMuted user: RestrictedUser) {
-        guard self.channel?.channelURL == channel.channelURL else { return }
-        
-        if user.userId == SBUGlobals.currentUser?.userId {
-            Log.info("You are muted.")
-            let context = MessageContext(source: .eventUserMuted, sendingStatus: .succeeded)
-            self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+        self.handleEventIfCurrentChannel(channel.channelURL) { [weak self] in
+            guard let self = self else { return }
+            if user.userId == SBUGlobals.currentUser?.userId {
+                Log.info("You are muted.")
+                let context = MessageContext(source: .eventUserMuted, sendingStatus: .succeeded)
+                self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+            }
         }
     }
     
     open override func channel(_ channel: BaseChannel, userWasUnmuted user: User) {
-        guard self.channel?.channelURL == channel.channelURL else { return }
-        
-        if user.userId == SBUGlobals.currentUser?.userId {
-            Log.info("You are unmuted.")
-            let context = MessageContext(source: .eventUserUnmuted, sendingStatus: .succeeded)
-            self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+        self.handleEventIfCurrentChannel(channel.channelURL) { [weak self] in
+            guard let self = self else { return }
+            if user.userId == SBUGlobals.currentUser?.userId {
+                Log.info("You are unmuted.")
+                let context = MessageContext(source: .eventUserUnmuted, sendingStatus: .succeeded)
+                self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+            }
         }
     }
     
     open override func channelDidUpdateOperators(_ channel: BaseChannel) {
-        guard self.channel?.channelURL == channel.channelURL else { return }
-        
-        let context = MessageContext(source: .eventOperatorUpdated, sendingStatus: .succeeded)
-        self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+        self.handleEventIfCurrentChannel(channel.channelURL) { [weak self] in
+            guard let self = self else { return }
+            let context = MessageContext(source: .eventOperatorUpdated, sendingStatus: .succeeded)
+            self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+        }
     }
 
     open override func channel(_ channel: BaseChannel, userWasBanned user: RestrictedUser) {
-        guard self.channel?.channelURL == channel.channelURL else { return }
-        
-        if user.userId == SBUGlobals.currentUser?.userId {
-            Log.info("You are banned.")
-            self.delegates.forEach { $0.baseChannelViewModel(self, shouldDismissForChannel: channel) }
-        } else {
-            let context = MessageContext(source: .eventUserBanned, sendingStatus: .succeeded)
-            self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+        self.handleEventIfCurrentChannel(channel.channelURL) { [weak self] in
+            guard let self = self else { return }
+            if user.userId == SBUGlobals.currentUser?.userId {
+                Log.info("You are banned.")
+                self.delegates.forEach { $0.baseChannelViewModel(self, shouldDismissForChannel: channel) }
+            } else {
+                let context = MessageContext(source: .eventUserBanned, sendingStatus: .succeeded)
+                self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+            }
         }
     }
     
     open func channel(_ channel: OpenChannel, userDidEnter user: User) {
-        guard self.channel?.channelURL == channel.channelURL else { return }
-
-        let context = MessageContext(source: .eventChannelMemberCountChanged, sendingStatus: .succeeded)
-        self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
-        self.delegates.forEach { $0.openChannelViewModel(self, userDidEnter: user, forChannel: channel) }
+        self.handleEventIfCurrentChannel(channel.channelURL) { [weak self] in
+            guard let self = self else { return }
+            let context = MessageContext(source: .eventChannelMemberCountChanged, sendingStatus: .succeeded)
+            self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+            self.delegates.forEach { $0.openChannelViewModel(self, userDidEnter: user, forChannel: channel) }
+        }
     }
     
     open func channel(_ channel: OpenChannel, userDidExit user: User) {
-        guard self.channel?.channelURL == channel.channelURL else { return }
-        
-        let context = MessageContext(source: .eventChannelMemberCountChanged, sendingStatus: .succeeded)
-        self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
-        self.delegates.forEach { $0.openChannelViewModel(self, userDidExit: user, forChannel: channel) }
+        self.handleEventIfCurrentChannel(channel.channelURL) { [weak self] in
+            guard let self = self else { return }
+            let context = MessageContext(source: .eventChannelMemberCountChanged, sendingStatus: .succeeded)
+            self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: channel, withContext: context) }
+            self.delegates.forEach { $0.openChannelViewModel(self, userDidExit: user, forChannel: channel) }
+        }
     }
     
     open override func channelWasDeleted(_ channelURL: String, channelType: ChannelType) {
-        guard self.channel?.channelURL == channelURL else { return }
-        
-        let context = MessageContext(source: .eventChannelDeleted, sendingStatus: .succeeded)
-        self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: nil, withContext: context) }
+        self.handleEventIfCurrentChannel(channelURL) { [weak self] in
+            guard let self = self else { return }
+            let context = MessageContext(source: .eventChannelDeleted, sendingStatus: .succeeded)
+            self.delegates.forEach { $0.baseChannelViewModel(self, didChangeChannel: nil, withContext: context) }
+        }
     }
 }

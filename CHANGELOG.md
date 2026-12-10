@@ -1,5 +1,26 @@
 # Changelog
 
+### v3.37.0 (Dec 10, 2026)
+
+### Improvements
+- Raised the minimum Chat SDK version to 4.39.16.
+- Message templates now come from `MessageTemplateRenderer`, released through sendbird-ios-distribution, instead of `SendbirdUIMessageTemplate`.
+  - Swift Package Manager: sendbird-uikit-ios-spm no longer has a `SendbirdUIMessageTemplate` product. `import SendbirdUIMessageTemplate` keeps working. If your app target links that product directly, remove it. Update SendbirdSwiftUI and SendbirdAIAgentCore to the versions released on the same day.
+  - CocoaPods: add both `source 'https://github.com/sendbird/sendbird-ios-distribution.git'` and `source 'https://cdn.cocoapods.org/'` to your Podfile. The new SendBirdUIKit and `MessageTemplateRenderer` pods are published only to the sendbird-ios-distribution Specs repository, so `pod update` can't find them without it. Once a Podfile lists any source, CocoaPods no longer adds the CocoaPods CDN by itself, so keep the CDN line for your other pods. Then replace `import SendbirdUIMessageTemplate` with `import MessageTemplateRenderer`.
+  - Prebuilt binaries: the template types used by the `templateView(...)` methods of `SBUMessageTemplateCell`, such as `TemplateSyntax.TemplateView`, `TemplateSyntax.Item`, and `TemplateSyntax.Action`, now come from `MessageTemplateRenderer`. A prebuilt binary, such as an XCFramework, that uses these APIs must be rebuilt with this version. Apps built from source need no other change.
+  - With `import SendbirdUIKit`, `TemplateParser.parse(key:messageId:dataVariables:viewVariables:theme:)` still takes `message.templateMessageData.viewVariables`. Code that imports only `MessageTemplateRenderer` passes `[TemplateViewVariable]` instead.
+  - Message template logs are written with `os_log`. `SendbirdLogger.setLevel(_:for: .messageTemplate)` turns them on and off as before.
+- Fixed a crash in the channel settings screen when the number of setting items decreased, for example when an operator role was removed.
+- Fixed crashes from zero-size images, replying to a message without a sender, an invite list that kept returning only joined users, and keyboard notifications without a begin frame.
+- Fixed a crash when converting the round corner of a very large message template frame.
+- Fixed crashes and wrong lists in apps that set a non-main Chat SDK callback queue: channel settings, channel entry, read receipts, open channel input, mention suggestions, channel lists, user lists, message search, and moderation screens now update on the main thread. List, search, and mention delegates are still called on the Chat SDK callback queue after the state is updated on the main thread.
+- Fixed an issue where stale collection results and late pages were applied after a reload or delete.
+- Cleared voice input, pending message, and typing state left from a previous user.
+- Large picked files are now memory-mapped on any volume, so they no longer load whole into memory.
+
+### Changed
+- `updateChannels`, `upsertChannels`, `deleteChannels`, and `resetUserList` called off the main thread now run on the main thread asynchronously.
+
 ### v3.36.5 (Nov 20, 2026)
 
 ### Improvements

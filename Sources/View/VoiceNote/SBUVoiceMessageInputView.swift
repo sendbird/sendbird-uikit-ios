@@ -74,6 +74,7 @@ open class SBUVoiceMessageInputView: NSObject, SBUViewLifeCycle {
     var prevOrientation: UIDeviceOrientation = .unknown
     
     var isShowing = false
+    private var sdkLayoutConstraints: [NSLayoutConstraint] = []
 
     // MARK: - UIKit View Lifecycle
     required public override init() {
@@ -128,6 +129,13 @@ open class SBUVoiceMessageInputView: NSObject, SBUViewLifeCycle {
     }
     
     open func setupLayouts() {
+        let constraintsBeforeLayout = Set(self.innerConstraints.map(ObjectIdentifier.init))
+        defer {
+            self.sdkLayoutConstraints += self.innerConstraints.filter {
+                !constraintsBeforeLayout.contains(ObjectIdentifier($0))
+            }
+        }
+        
         self.baseView.sbu_constraint(equalTo: self.canvasView, leading: 0, trailing: 0, top: 0, bottom: 0)
         
         self.overlayView.sbu_constraint(
@@ -355,6 +363,10 @@ open class SBUVoiceMessageInputView: NSObject, SBUViewLifeCycle {
     }
     
     func dismiss() {
+        // contentView 안쪽 제약은 뷰를 떼어도 남아 다음 show에서 또 쌓인다.
+        // 기본 setupLayouts 본문이 건 제약만 기록하므로 앱이나 하위 클래스가 한 번 건 제약은 남는다.
+        NSLayoutConstraint.deactivate(self.sdkLayoutConstraints)
+        self.sdkLayoutConstraints = []
         self.baseView.isHidden = true
         for subView in self.baseView.subviews {
             subView.removeFromSuperview()
@@ -370,6 +382,10 @@ open class SBUVoiceMessageInputView: NSObject, SBUViewLifeCycle {
             name: UIDevice.orientationDidChangeNotification,
             object: nil
         )
+    }
+    
+    private var innerConstraints: [NSLayoutConstraint] {
+        self.contentView.constraints + self.progressContainerView.constraints
     }
     
     func reset(for resignActivity: Bool = false) {

@@ -575,8 +575,11 @@ open class SBUUserListViewController: SBUBaseViewController, SBUUserListModuleHe
     open func userListViewModel(_ viewModel: SBUUserListViewModel,
                                 didChangeUsers users: [SBUUser],
                                 needsToReload: Bool) {
-        self.listComponent?.reloadTableView()
-        self.updateStyles()
+        // 페이지 응답의 알림은 Chat 콜백 큐에서 온다. 목록과 스타일은 main에서 다시 그린다(main에서 불리면 바로 실행).
+        Thread.executeOnMain { [weak self] in
+            self?.listComponent?.reloadTableView()
+            self?.updateStyles()
+        }
     }
     
     open func userListViewModel(
@@ -584,24 +587,31 @@ open class SBUUserListViewController: SBUBaseViewController, SBUUserListModuleHe
         didChangeChannel channel: BaseChannel?,
         withContext context: MessageContext
     ) {
-        self.listComponent?.reloadTableView()
+        // 채널 조회 알림은 Chat 콜백 큐에서 온다. 목록은 main에서 다시 그린다(main에서 불리면 바로 실행).
+        Thread.executeOnMain { [weak self] in
+            self?.listComponent?.reloadTableView()
+        }
     }
     
     open func userListViewModel(_ viewModel: SBUUserListViewModel,
                                 shouldDismissForUserList channel: BaseChannel?) {
-        if channel != nil {
-            guard let channelVC = SendbirdUI.findChannelViewController(
-                rootViewController: self.navigationController
-            ) else { return }
-            
-            self.navigationController?.popToViewController(channelVC, animated: false)
-        } else {
-            guard let channelListVC = SendbirdUI.findChannelListViewController(
-                rootViewController: self.navigationController,
-                channelType: (self.channel is OpenChannel) ? .open : .group
-            ) else { return }
-            
-            self.navigationController?.popToViewController(channelListVC, animated: false)
+        // 채널 삭제 이벤트는 Chat 콜백 큐에서 온다. navigation 읽기와 pop은 main에서 한다.
+        Thread.executeOnMain { [weak self] in
+            guard let self = self else { return }
+            if channel != nil {
+                guard let channelVC = SendbirdUI.findChannelViewController(
+                    rootViewController: self.navigationController
+                ) else { return }
+                
+                self.navigationController?.popToViewController(channelVC, animated: false)
+            } else {
+                guard let channelListVC = SendbirdUI.findChannelListViewController(
+                    rootViewController: self.navigationController,
+                    channelType: (self.channel is OpenChannel) ? .open : .group
+                ) else { return }
+                
+                self.navigationController?.popToViewController(channelListVC, animated: false)
+            }
         }
     }
     

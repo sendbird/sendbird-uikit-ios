@@ -325,10 +325,14 @@ open class SBUOpenChannelListViewController: SBUBaseChannelListViewController, S
         self.errorHandler(error?.description ?? "")
         
         if isBlocker {
-            self.viewModel?.reset()
-            
-            self.listComponent?.updateEmptyView(type: .error)
-            self.listComponent?.reloadTableView()
+            // 오류는 Chat 콜백 큐에서 온다. 목록 비우기와 빈 화면 갱신은 main에서 한다. errorHandler는 받은 큐에서 그대로 부른다.
+            Thread.executeOnMain { [weak self] in
+                guard let self = self else { return }
+                self.viewModel?.reset()
+                
+                self.listComponent?.updateEmptyView(type: .error)
+                self.listComponent?.reloadTableView()
+            }
         }
     }
     
@@ -338,13 +342,17 @@ open class SBUOpenChannelListViewController: SBUBaseChannelListViewController, S
         didChangeChannelList channels: [OpenChannel]?,
         needsToReload: Bool
     ) {
-        if let channelList = channels {
-            self.listComponent?.updateEmptyView(type: (channelList.count == 0) ? .noChannels : .none)
+        // 페이지 응답과 채널 이벤트의 알림은 Chat 콜백 큐에서 온다. 빈 화면과 목록은 main에서 다시 그린다(main에서 불리면 바로 실행).
+        Thread.executeOnMain { [weak self] in
+            guard let self = self else { return }
+            if let channelList = channels {
+                self.listComponent?.updateEmptyView(type: (channelList.count == 0) ? .noChannels : .none)
+            }
+            
+            guard needsToReload else { return }
+            
+            self.listComponent?.reloadTableView()
         }
-        
-        guard needsToReload else { return }
-        
-        self.listComponent?.reloadTableView()
     }
     
     open func openChannelListViewModel(

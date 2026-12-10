@@ -142,9 +142,13 @@ extension SBUBaseChannelSettingsModule {
         
         /// This function reloads the table view.
         public func reloadTableView() {
-            self.setupItems()
-            DispatchQueue.main.async { [weak self] in
-                self?.tableView.reloadData()
+            // items 교체와 reloadData를 같은 main 차례에서 한다. 둘이 떨어지면 그 사이 레이아웃이
+            // 예전 행 수로 셀을 요청해 짧아진 items를 넘어 읽는다(CLNP-7424).
+            // main이면 바로, 아니면 main에서 둘 다 한다.
+            Thread.executeOnMain { [weak self] in
+                guard let self = self else { return }
+                self.setupItems()
+                self.tableView.reloadData()
             }
         }
     }

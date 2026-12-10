@@ -426,7 +426,7 @@ public class SBUTheme {
     private var createOpenChannelTheme: SBUCreateOpenChannelTheme
     
     // Message Template
-    @available(*, deprecated, renamed: "SendbirdUIMessageTemplate.TemplateTheme") // 3.34.1
+    @available(*, deprecated, renamed: "MessageTemplateRenderer.TemplateTheme") // 3.34.1
     var messageTemplateTheme: SBUMessageTemplateTheme = SBUMessageTemplateTheme()
 
     // Voice message input
@@ -4422,12 +4422,12 @@ public class SBUVoiceMessageInputTheme {
     }
 }
 
-#if canImport(SendbirdUIMessageTemplate)
-import SendbirdUIMessageTemplate
+#if canImport(MessageTemplateRenderer)
+import MessageTemplateRenderer
 #endif
 // MARK: - Message template theme
 
-@available(*, deprecated, renamed: "SendbirdUIMessageTemplate.TemplateTheme")
+@available(*, deprecated, renamed: "MessageTemplateRenderer.TemplateTheme")
 public class SBUMessageTemplateTheme {
     
     /**
@@ -4451,7 +4451,7 @@ public class SBUMessageTemplateTheme {
          ```
      */
     
-#if canImport(SendbirdUIMessageTemplate)
+#if canImport(MessageTemplateRenderer)
    public static var light: SBUMessageTemplateTheme {
        get { internal_light }
        set { internal_setTheme(light: newValue) }
@@ -4464,7 +4464,7 @@ public class SBUMessageTemplateTheme {
    }
 #endif
    
-#if canImport(SendbirdUIMessageTemplate)
+#if canImport(MessageTemplateRenderer)
    public static var dark: SBUMessageTemplateTheme {
        get { internal_dark }
        set { internal_setTheme(dark: newValue) }
@@ -4478,7 +4478,7 @@ public class SBUMessageTemplateTheme {
 #endif
    
    static var defaultLight: SBUMessageTemplateTheme {
-#if canImport(SendbirdUIMessageTemplate)
+#if canImport(MessageTemplateRenderer)
        return internal_defaultLight
 #else
        let theme = SBUMessageTemplateTheme()
@@ -4493,7 +4493,7 @@ public class SBUMessageTemplateTheme {
    }
    
    static var defaultDark: SBUMessageTemplateTheme {
-#if canImport(SendbirdUIMessageTemplate)
+#if canImport(MessageTemplateRenderer)
        return internal_defaultDark
 #else
        let theme = SBUMessageTemplateTheme()
@@ -4508,7 +4508,7 @@ public class SBUMessageTemplateTheme {
    }
    
    public func setTheme(light: SBUMessageTemplateTheme?, dark: SBUMessageTemplateTheme?) {
-#if canImport(SendbirdUIMessageTemplate)
+#if canImport(MessageTemplateRenderer)
        Self.internal_setTheme(light: light, dark: dark)
 #else
        if let light = light {

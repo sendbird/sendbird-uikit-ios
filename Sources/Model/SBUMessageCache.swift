@@ -106,8 +106,15 @@ class SBUMessageCache {
         defer { mutationLock.unlock() }
         
         var messageList = self.cachedMessageList
-        messageList.removeAll(where: { messages.contains($0) })
-        messageList.append(contentsOf: messages)
+        // isEqual은 updatedAt까지 비교해 같은 메시지의 두 사본을 남기므로 messageId로 찾는다.
+        // 늦은 페이지의 옛 사본이 실시간 수정으로 받은 더 새 사본을 밀어내지 않도록 updatedAt이 작으면 건너뛴다.
+        let newerMessages = messages.filter { message in
+            guard let cached = messageList.first(where: { $0.messageId == message.messageId }) else { return true }
+            return cached.updatedAt <= message.updatedAt
+        }
+        let newerMessageIds = Set(newerMessages.map(\.messageId))
+        messageList.removeAll(where: { newerMessageIds.contains($0.messageId) })
+        messageList.append(contentsOf: newerMessages)
         messageList.sort(by: { $0.createdAt > $1.createdAt })
         self.cachedMessageList = messageList
     }
@@ -120,10 +127,13 @@ class SBUMessageCache {
         var messageList = self.cachedMessageList
         guard !messageList.isEmpty else { return }
         
-        if let updatedMessages = updated?.filter({ messageList.contains($0) }),
+        // 수정본은 updatedAt이 달라 isEqual로는 찾지 못하므로 messageId로 찾는다.
+        // 늦게 온 changelog의 옛 수정본이 캐시의 더 새 수정본을 되돌리지 않도록 updatedAt이 작으면 건너뛴다.
+        if let updatedMessages = updated?.filter({ SBUUtils.contains(messageId: $0.messageId, in: messageList) }),
            !updatedMessages.isEmpty {
             updatedMessages.forEach({ message in
-                if let idx = messageList.firstIndex(of: message) {
+                if let idx = messageList.firstIndex(where: { $0.messageId == message.messageId }),
+                   messageList[idx].updatedAt <= message.updatedAt {
                     messageList.remove(at: idx)
                     messageList.insert(message, at: idx)
                 }
@@ -144,10 +154,18 @@ class SBUMessageCache {
         let cachedMessageList = self.cachedMessageList
         guard !cachedMessageList.isEmpty else { return messages }
         
+        // 같은 id면 updatedAt이 큰 쪽을 남긴다. 실시간 수정으로 캐시에만 있는 새 수정본을 늦은 페이지의 옛 사본이 덮지 않게 한다.
+        var pageUpdatedAt: [Int64: Int64] = [:]
+        for message in messages {
+            pageUpdatedAt[message.messageId] = message.updatedAt
+        }
+        let keptCached = cachedMessageList.filter { cached in
+            guard let updatedAt = pageUpdatedAt[cached.messageId] else { return true }
+            return cached.updatedAt > updatedAt
+        }
+        let keptCachedIds = Set(keptCached.map(\.messageId))
         let mergedList: [BaseMessage] =
-            (cachedMessageList
-                .filter { !SBUUtils.contains(messageId: $0.messageId, in: messages) }
-                + messages)
+            (keptCached + messages.filter { !keptCachedIds.contains($0.messageId) })
             .sorted(by: { $0.createdAt > $1.createdAt })
         self.cachedMessageList.removeAll()
         

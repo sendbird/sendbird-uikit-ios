@@ -372,7 +372,8 @@ extension SBUMessageThreadModule {
                 guard let self = self else { return }
                 do {
                     // 큰 영상을 통째로 메모리에 올리지 않도록 매핑해 읽는다. 이 파일은 시스템이 만든 임시 사본이라 다시 쓰이지 않고 지워지기만 한다.
-                    let videoFileData = try Data(contentsOf: videoURL, options: .mappedIfSafe)
+                    // .mappedIfSafe 는 내장 디스크가 아니면 매핑하지 않고 통째로 읽는다. 이 파일은 다시 쓰이지 않으므로 디스크 종류와 무관하게 매핑한다.
+                    let videoFileData = try Data(contentsOf: videoURL, options: .alwaysMapped)
                     let videoName = videoURL.lastPathComponent
                     guard let mimeType = SBUUtils.getMimeType(url: videoURL) else { return }
                     

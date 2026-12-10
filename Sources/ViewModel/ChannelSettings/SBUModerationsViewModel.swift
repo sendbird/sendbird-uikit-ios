@@ -93,63 +93,83 @@ open class SBUModerationsViewModel {
         SendbirdUI.connectIfNeeded { [weak self] _, error in
             guard let self = self else { return }
             
+            // 이 VM이 Chat 콜백에서 보내는 알림은 모두 main을 한 번 거친 뒤 Chat 콜백 큐에서 보낸다(조회, 얼림 결과 모두).
+            // 길이 같아야 콜백 큐를 main 밖으로 바꾼 앱에서도 develop처럼 결과가 온 순서대로 알린다. main에서 불리면 바로 실행된다.
             if let error = error {
-                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
-                self.delegates.forEach { $0.didReceiveError(error, isBlocker: false) }
-            } else {
-                if self.channelType == .group {
-                    self.loadGroupChannel(channelURL: channelURL)
-                } else if self.channelType == .open {
-                    self.loadOpenChannel(channelURL: channelURL)
+                Thread.notifyOnCallbackQueueAfterMain { [self] in
+                    self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
+                    self.delegates.forEach { $0.didReceiveError(error, isBlocker: false) }
                 }
+                return
+            }
+
+            let completionHandler: (BaseChannel?, SBError?) -> Void = { [weak self] channel, error in
+                guard let self = self else { return }
+                self.handleChannelLoadResult(channel, error: error)
+            }
+            if self.channelType == .group {
+                GroupChannel.getChannel(url: channelURL, completionHandler: completionHandler)
+            } else if self.channelType == .open {
+                OpenChannel.getChannel(url: channelURL, completionHandler: completionHandler)
             }
         }
     }
     
-    private func loadGroupChannel(channelURL: String) {
-        let completionHandler: ((GroupChannel?, SBError?) -> Void) = { [weak self] channel, error in
-            guard let self = self else { return }
-            
-            defer { self.delegates.forEach { $0.shouldUpdateLoadingState(false) } }
-            
-            if let error = error {
-                self.delegates.forEach { $0.didReceiveError(error, isBlocker: false) }
-            } else if let channel = channel {
-                self.channel = channel
-                
-                let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
+    /// 얼림, 얼림 해제 성공을 알린다. 넘길 channel은 channel 대입(채널 조회 결과)과 같은 main에서 읽는다.
+    /// 채널 변경 알림, completion, 로딩 종료는 develop처럼 Chat 콜백 큐에서 이 순서로 보낸다. main에서 불리면 바로 실행된다.
+    /// 넘기는 동안 self를 잡아 둔다. 그 사이 화면이 닫혀도 공개 completion은 develop처럼 불린다.
+    private func notifyFreezeStateChanged(source: CollectionEventSource, completionHandler: ((Bool) -> Void)?) {
+        var channel: BaseChannel?
+        Thread.executeOnMainThenNotifyOnCallbackQueue({ [self] in
+            channel = self.channel
+            return true
+        }, notify: { [self] in
+            if let channel = channel {
+                let context = MessageContext(source: source, sendingStatus: .succeeded)
                 self.delegates.forEach { $0.moderationsViewModel(
                     self,
                     didChangeChannel: channel,
                     withContext: context
                 ) }
             }
-        }
-        
-        GroupChannel.getChannel(url: channelURL, completionHandler: completionHandler)
+            completionHandler?(true)
+            self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
+        })
     }
-    
-    private func loadOpenChannel(channelURL: String) {
-        let completionHandler: ((OpenChannel?, SBError?) -> Void) = { [weak self] channel, error in
-            guard let self = self else { return }
-            
-            defer { self.delegates.forEach { $0.shouldUpdateLoadingState(false) } }
-            
-            if let error = error {
-                self.delegates.forEach { $0.didReceiveError(error, isBlocker: false) }
-            } else if let channel = channel {
-                self.channel = channel
-                
-                let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
-                self.delegates.forEach { $0.moderationsViewModel(
-                    self,
-                    didChangeChannel: channel,
-                    withContext: context
-                ) }
-            }
+
+    /// 얼림, 얼림 해제 실패를 알린다. 성공처럼 main을 먼저 거친 뒤 Chat 콜백 큐에서 오류, 로딩 종료 순으로 보낸다.
+    /// 앞선 성공 알림이 main을 기다리는 사이 실패가 와도 develop처럼 결과가 온 순서대로 알린다. main에서 불리면 바로 실행된다.
+    private func notifyFreezeStateFailed(_ error: SBError) {
+        Thread.notifyOnCallbackQueueAfterMain { [self] in
+            self.delegates.forEach { $0.didReceiveError(error) }
+            self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
         }
-        
-        OpenChannel.getChannel(url: channelURL, completionHandler: completionHandler)
+    }
+
+    private func handleChannelLoadResult(_ channel: BaseChannel?, error: SBError?) {
+        guard let channel = channel, error == nil else {
+            Thread.notifyOnCallbackQueueAfterMain { [self] in
+                if let error = error {
+                    self.delegates.forEach { $0.didReceiveError(error, isBlocker: false) }
+                }
+                self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
+            }
+            return
+        }
+
+        // 대입은 main에서 하고, 채널 변경과 로딩 종료는 develop처럼 콜백 큐에서 이 순서로 알린다.
+        Thread.executeOnMainThenNotifyOnCallbackQueue({ [self] in
+            self.channel = channel
+            return true
+        }, notify: { [self] in
+            let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
+            self.delegates.forEach { $0.moderationsViewModel(
+                self,
+                didChangeChannel: channel,
+                withContext: context
+            ) }
+            self.delegates.forEach { $0.shouldUpdateLoadingState(false) }
+        })
     }
     
     // MARK: - Channel actions
@@ -166,22 +186,12 @@ open class SBUModerationsViewModel {
                 return
             }
             
-            defer { self.delegates.forEach { $0.shouldUpdateLoadingState(false) } }
-            
             if let error = error {
-                self.delegates.forEach { $0.didReceiveError(error) }
+                self.notifyFreezeStateFailed(error)
                 return
             }
             
-            if let channel = self.channel {
-                let context = MessageContext(source: .eventChannelFrozen, sendingStatus: .succeeded)
-                self.delegates.forEach { $0.moderationsViewModel(
-                    self,
-                    didChangeChannel: channel,
-                    withContext: context
-                ) }
-            }
-            completionHandler?(true)
+            self.notifyFreezeStateChanged(source: .eventChannelFrozen, completionHandler: completionHandler)
         }
     }
     
@@ -198,22 +208,12 @@ open class SBUModerationsViewModel {
                 return
             }
             
-            defer { self.delegates.forEach { $0.shouldUpdateLoadingState(false) } }
-            
             if let error = error {
-                self.delegates.forEach { $0.didReceiveError(error) }
+                self.notifyFreezeStateFailed(error)
                 return
             }
             
-            if let channel = self.channel {
-                let context = MessageContext(source: .eventChannelUnfrozen, sendingStatus: .succeeded)
-                self.delegates.forEach { $0.moderationsViewModel(
-                    self,
-                    didChangeChannel: channel,
-                    withContext: context
-                ) }
-            }
-            completionHandler?(true)
+            self.notifyFreezeStateChanged(source: .eventChannelUnfrozen, completionHandler: completionHandler)
         }
     }
 }

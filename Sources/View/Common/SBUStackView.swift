@@ -7,8 +7,8 @@
 //
 
 import UIKit
-#if canImport(SendbirdUIMessageTemplate)
-import SendbirdUIMessageTemplate
+#if canImport(MessageTemplateRenderer)
+import MessageTemplateRenderer
 #endif
 
 public class SBUStackView: UIStackView {
@@ -35,8 +35,8 @@ public class SBUStackView: UIStackView {
     
     public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let view = super.hitTest(point, with: event)
-        #if canImport(SendbirdUIMessageTemplate)
-        if view is SendbirdUIMessageTemplate.HitPassViewType { return nil }
+        #if canImport(MessageTemplateRenderer)
+        if view is MessageTemplateRenderer.HitPassViewType { return nil }
         #endif
         return view
     }

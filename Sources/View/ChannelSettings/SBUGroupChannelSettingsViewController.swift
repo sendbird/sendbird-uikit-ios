@@ -299,28 +299,36 @@ open class SBUGroupChannelSettingsViewController: SBUBaseChannelSettingsViewCont
     ) {
         super.baseChannelSettingsViewModel(viewModel, didChangeChannel: channel, withContext: context)
         
-        self.listComponent?.reloadChannelInfoView()
-        self.listComponent?.reloadTableView()
+        // 수정 결과와 채널 이벤트는 Chat 콜백 큐(백그라운드일 수 있음)에서 온다. 화면 갱신은 main에서 한다.
+        Thread.executeOnMain { [weak self] in
+            guard let self = self else { return }
+            self.listComponent?.reloadChannelInfoView()
+            self.listComponent?.reloadTableView()
+        }
     }
     
     open func groupChannelSettingsViewModel(_ viewModel: SBUGroupChannelSettingsViewModel,
                                             didLeaveChannel channel: GroupChannel) {
-        guard let navigationController = self.navigationController,
-              navigationController.viewControllers.count > 1 else {
-            if let dismissAction = self.dismissAction {
-                dismissAction()
-            } else {
-                self.dismiss(animated: true, completion: nil)
+        // 나가기 결과는 Chat 콜백 큐에서 온다. navigation 읽기와 pop, dismiss는 main에서 한다.
+        Thread.executeOnMain { [weak self] in
+            guard let self = self else { return }
+            guard let navigationController = self.navigationController,
+                  navigationController.viewControllers.count > 1 else {
+                if let dismissAction = self.dismissAction {
+                    dismissAction()
+                } else {
+                    self.dismiss(animated: true, completion: nil)
+                }
+                
+                return
             }
-        
-              return
+            
+            for viewController in navigationController.viewControllers where viewController is SBUBaseChannelListViewController {
+                navigationController.popToViewController(viewController, animated: true)
+                return
+            }
+            
+            navigationController.popToRootViewController(animated: true)
         }
-        
-        for viewController in navigationController.viewControllers where viewController is SBUBaseChannelListViewController {
-            navigationController.popToViewController(viewController, animated: true)
-            return
-        }
-        
-        navigationController.popToRootViewController(animated: true)
     }
 }

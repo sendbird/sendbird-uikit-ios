@@ -44,6 +44,7 @@
 		12354EAAAAABD326B9403D57 /* SBUGroupChannelPushSettingsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E7659A046C15D534A7096FA /* SBUGroupChannelPushSettingsViewModel.swift */; };
 		1295E32C9CA19155348AA7BE /* SBUToastView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08E7678729E2FAB7DC17B2D7 /* SBUToastView.swift */; };
 		12B97D0F80D6EF0FC5CB51F7 /* SBUGroupChannelModule.List.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3190E22FDB0AC617C9A9D88D /* SBUGroupChannelModule.List.swift */; };
+		12D5695B01FDB78585B4AE66 /* TemplateLogLevel+UIKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADD5E191C4E54C63B572127F /* TemplateLogLevel+UIKit.swift */; };
 		1372B902CF62BA3E3C23A79A /* SBUFeedNotificationChannelModule.Deprecated.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CDE71CE3E3DE449A36BC463 /* SBUFeedNotificationChannelModule.Deprecated.swift */; };
 		139B9F9740D1C9167F75E69A /* SBUGroupChannelSettingsModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5538219576D6458A89B87B1 /* SBUGroupChannelSettingsModule.swift */; };
 		168E18CA0DD84A2975B880C9 /* SBUCommonDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A62A8E1B23FB3548AC64F8 /* SBUCommonDelegate.swift */; };
@@ -243,6 +244,7 @@
 		745DEB6553BBE8EA6EC96CA0 /* SBUEmptyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 939E3E54911D343AAB636620 /* SBUEmptyView.swift */; };
 		761E57A7922FFE15430C8BBE /* SBUBaseChannelListViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8887E4B48558921A4CDCD0A9 /* SBUBaseChannelListViewController.swift */; };
 		767160F79819077C1BC6312E /* SBUTemplateLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05C3150CC2FC1D0B2B1C0E60 /* SBUTemplateLabel.swift */; };
+		779291CC40720EDF3087BC5C /* TemplateParser+UIKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACD6885B1DFA403D22494B2E /* TemplateParser+UIKit.swift */; };
 		779D43F384DD177ED580A12C /* SBUFeedbackAction.Deprecated.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D597D9F9AD796DCBB5D7A21 /* SBUFeedbackAction.Deprecated.swift */; };
 		77AA4840B67CB09DA19F17DF /* SBUGroupChannelPushSettingsModule.Deprecated.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FEFB2D85A1C4CB8C864B0F6 /* SBUGroupChannelPushSettingsModule.Deprecated.swift */; };
 		77C597431727A055167F594E /* BaseCustomManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A8770EE3BC2BF785C82D31C /* BaseCustomManager.swift */; };
@@ -341,7 +343,7 @@
 		A239F462DB4AB885C0CD3A51 /* SBULoading.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4807E9CFBAEADC0351603D39 /* SBULoading.swift */; };
 		A32A666CDFA54B30FE00CC91 /* SBUTableViewCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9207A21576560FB1F4629610 /* SBUTableViewCell.swift */; };
 		A37522222D21889E328B3130 /* AIChatBotSignInViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D5AFCA30BC1E493AC342DB7 /* AIChatBotSignInViewController.swift */; };
-		A41581E47D6F1E1336A9CF7E /* SendbirdUIMessageTemplate in Frameworks */ = {isa = PBXBuildFile; productRef = 1A9837068C5F36FF6F7E3E7C /* SendbirdUIMessageTemplate */; };
+		A41581E47D6F1E1336A9CF7E /* MessageTemplateRenderer in Frameworks */ = {isa = PBXBuildFile; productRef = 8F983451CDA7D63075C46185 /* MessageTemplateRenderer */; };
 		A523F8025C531141B6653750 /* SBUQuoteMessageInputView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1ECDEC0DB639520C076044 /* SBUQuoteMessageInputView.swift */; };
 		A56F24D95EB506D8DA976349 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0519D00BBC80E0FA9B3EF09 /* SceneDelegate.swift */; };
 		A5B385A883418EC552058BBD /* SBUOpenChannelSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EDC6B5A4E06D4F9E6166EE2 /* SBUOpenChannelSettingsViewController.swift */; };
@@ -960,10 +962,12 @@
 		AC1C459E7024726F44B11441 /* SBUTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SBUTheme.swift; sourceTree = "<group>"; };
 		AC4290DCC2C0D87502E61FF6 /* SBUVoiceMessageInputView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SBUVoiceMessageInputView.swift; sourceTree = "<group>"; };
 		AC476000973BCC6B0269E7F5 /* SBUGlobalCustomParams.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SBUGlobalCustomParams.swift; sourceTree = "<group>"; };
+		ACD6885B1DFA403D22494B2E /* TemplateParser+UIKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TemplateParser+UIKit.swift"; sourceTree = "<group>"; };
 		ACF59335728410B6A22D3FBB /* SBUReactionCollectionViewCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SBUReactionCollectionViewCell.swift; sourceTree = "<group>"; };
 		AD3E4A95173C34DAFA2479DC /* SBUCoverImageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SBUCoverImageView.swift; sourceTree = "<group>"; };
 		AD9BF8105367BA8D7728DC5D /* VoiceMessageStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceMessageStatus.swift; sourceTree = "<group>"; };
 		ADB1E4D6C2A29CF4D8871DD4 /* SBUGroupChannelPushSettingsModule.List.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SBUGroupChannelPushSettingsModule.List.swift; sourceTree = "<group>"; };
+		ADD5E191C4E54C63B572127F /* TemplateLogLevel+UIKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TemplateLogLevel+UIKit.swift"; sourceTree = "<group>"; };
 		AE6A829159D54B056985C36F /* String+SBUIKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "String+SBUIKit.swift"; sourceTree = "<group>"; };
 		AE90544254F040D1826B30FF /* SBUSuggestedReplyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SBUSuggestedReplyView.swift; sourceTree = "<group>"; };
 		AF0E135FE85F22024B1EC658 /* SBUMessageWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SBUMessageWebView.swift; sourceTree = "<group>"; };
@@ -1156,7 +1160,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				05EF3B883F179441278AD591 /* SendbirdChatSDK in Frameworks */,
-				A41581E47D6F1E1336A9CF7E /* SendbirdUIMessageTemplate in Frameworks */,
+				A41581E47D6F1E1336A9CF7E /* MessageTemplateRenderer in Frameworks */,
 				E9134545B3A6C96D0326C579 /* UserNotifications.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1859,6 +1863,8 @@
 				1197F9F731A4723D2F1B727A /* SBUMessageTemplate.TemplateType.swift */,
 				60E6029AA355CCA9FC624428 /* SBUMessageTemplateManager.swift */,
 				E3BEA092A2A107ACF3BFFBBC /* SBUTheme+MessageTemplate.swift */,
+				ADD5E191C4E54C63B572127F /* TemplateLogLevel+UIKit.swift */,
+				ACD6885B1DFA403D22494B2E /* TemplateParser+UIKit.swift */,
 			);
 			path = Template;
 			sourceTree = "<group>";
@@ -3158,7 +3164,7 @@
 			name = QuickStart;
 			packageProductDependencies = (
 				74778F0EA153D6775D8BC4F6 /* SendbirdChatSDK */,
-				1A9837068C5F36FF6F7E3E7C /* SendbirdUIMessageTemplate */,
+				8F983451CDA7D63075C46185 /* MessageTemplateRenderer */,
 			);
 			productName = QuickStart;
 			productReference = 47D94B4A0B6065B7390DCC40 /* QuickStart.app */;
@@ -3209,7 +3215,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				A4CD81EE92C875D0E22463C6 /* XCRemoteSwiftPackageReference "sendbird-chat-sdk-ios" */,
-				4935A9393C043AF555B43E51 /* XCRemoteSwiftPackageReference "sendbird-uikit-ios-spm" */,
+				7712D0C7D4DF75A28433BFBA /* XCRemoteSwiftPackageReference "sendbird-ios-distribution" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 1B0653278AD1D8CFF0B5B8F6 /* Products */;
@@ -3768,6 +3774,8 @@
 				51FDC7C534A4549D24B22558 /* Sequence+SBUIKit.swift in Sources */,
 				DE5F8F60F69F176B0839DBA0 /* String+SBUIKit.swift in Sources */,
 				D8F51A2D59160ED7E53137EC /* StringProtocol+SBUIKit.swift in Sources */,
+				12D5695B01FDB78585B4AE66 /* TemplateLogLevel+UIKit.swift in Sources */,
+				779291CC40720EDF3087BC5C /* TemplateParser+UIKit.swift in Sources */,
 				C8A352346B8A1B7530A1A7D4 /* Thread+SBUIKit.swift in Sources */,
 				BD9991935895BC94F1882B8B /* UIApplication+SBUIKit.swift in Sources */,
 				CA95FA81F95B2ADDAF2E3843 /* UIBarButtonItem+SBUIKit.swift in Sources */,
@@ -3845,7 +3853,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.36.5;
+				MARKETING_VERSION = 3.37.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sendbird.uikit.sample;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -3873,7 +3881,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.36.5;
+				MARKETING_VERSION = 3.37.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sendbird.uikit.sample;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -4018,7 +4026,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.36.5;
+				MARKETING_VERSION = 3.37.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sendbird.uikit.sample.NotificationService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -4046,7 +4054,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 3.36.5;
+				MARKETING_VERSION = 3.37.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sendbird.uikit.sample.NotificationService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -4090,12 +4098,12 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		4935A9393C043AF555B43E51 /* XCRemoteSwiftPackageReference "sendbird-uikit-ios-spm" */ = {
+		7712D0C7D4DF75A28433BFBA /* XCRemoteSwiftPackageReference "sendbird-ios-distribution" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/sendbird/sendbird-uikit-ios-spm";
+			repositoryURL = "https://github.com/sendbird/sendbird-ios-distribution";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 3.36.5;
+				minimumVersion = 1.0.5;
 			};
 		};
 		A4CD81EE92C875D0E22463C6 /* XCRemoteSwiftPackageReference "sendbird-chat-sdk-ios" */ = {
@@ -4103,21 +4111,21 @@
 			repositoryURL = "https://github.com/sendbird/sendbird-chat-sdk-ios";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 4.39.15;
+				minimumVersion = 4.39.16;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		1A9837068C5F36FF6F7E3E7C /* SendbirdUIMessageTemplate */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 4935A9393C043AF555B43E51 /* XCRemoteSwiftPackageReference "sendbird-uikit-ios-spm" */;
-			productName = SendbirdUIMessageTemplate;
-		};
 		74778F0EA153D6775D8BC4F6 /* SendbirdChatSDK */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A4CD81EE92C875D0E22463C6 /* XCRemoteSwiftPackageReference "sendbird-chat-sdk-ios" */;
 			productName = SendbirdChatSDK;
+		};
+		8F983451CDA7D63075C46185 /* MessageTemplateRenderer */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7712D0C7D4DF75A28433BFBA /* XCRemoteSwiftPackageReference "sendbird-ios-distribution" */;
+			productName = MessageTemplateRenderer;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

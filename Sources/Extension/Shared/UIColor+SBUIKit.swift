@@ -23,6 +23,8 @@ extension UIColor {
         size: CGFloat,
         backgroundColor: UIColor
     ) -> UIColor {
+        // size 0 이면 iOS 17 이상에서 이미지 context 를 만들다 앱이 죽는다. 그리지 못할 때처럼 clear 를 돌려준다.
+        guard size > 0 else { return .clear }
         
         let view = UIView(frame: CGRect(x: 0, y: 0, width: size*3, height: size))
         let imageView = imageView ?? UIImageView(frame: CGRect(x: 0, y: 0, width: size, height: size))

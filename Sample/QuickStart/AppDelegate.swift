@@ -11,7 +11,7 @@ import SendbirdChatSDK
 #if canImport(SendbirdUIKit)
 @_exported import SendbirdUIKit
 #endif
-@_exported import SendbirdUIMessageTemplate
+@_exported import MessageTemplateRenderer
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {

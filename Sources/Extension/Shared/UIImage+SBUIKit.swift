@@ -31,6 +31,8 @@ public extension UIImage {
         }
         
         guard let tintColor = tintColor else { return self }
+        // 크기 0 이면 iOS 17 이상에서 이미지 context 를 만들다 앱이 죽는다. 원본을 돌려준다.
+        guard self.size.width > 0, self.size.height > 0 else { return self }
         defer { UIGraphicsEndImageContext() }
         
         UIGraphicsBeginImageContextWithOptions(self.size, false, self.scale)
@@ -199,6 +201,8 @@ extension UIImage {
         case .up:
             return self
         default:
+            // 크기 0 이면 iOS 17 이상에서 이미지 context 를 만들다 앱이 죽는다. 원본을 돌려준다.
+            guard size.width > 0, size.height > 0 else { return self }
             UIGraphicsBeginImageContextWithOptions(size, false, scale)
             let rect = CGRect(x: 0, y: 0, width: size.width, height: size.height)
             self.draw(in: rect)
@@ -210,6 +214,8 @@ extension UIImage {
     }
     
     func withBackground(color: UIColor, margin: CGFloat, circle: Bool = false) -> UIImage {
+        // 크기 0 이면 iOS 17 이상에서 이미지 context 를 만들다 앱이 죽는다. 원본을 돌려준다.
+        guard size.width > 0, size.height > 0 else { return self }
         UIGraphicsBeginImageContextWithOptions(size, false, scale)
 
         guard let context = UIGraphicsGetCurrentContext(), let image = cgImage else { return self }
@@ -245,6 +251,8 @@ extension UIImage {
             width: size.width + padding * 2,
             height: size.height + padding * 2
         )
+        // 크기 0 이면 iOS 17 이상에서 이미지 context 를 만들다 앱이 죽는다. 원본을 돌려준다.
+        guard expandedSize.width > 0, expandedSize.height > 0 else { return self }
 
         UIGraphicsBeginImageContextWithOptions(expandedSize, false, scale)
 
@@ -685,6 +693,8 @@ extension UIImage {
     // https://stackoverflow.com/a/47884962
     // INFO: Edge case - image height is wrap
     func resizeTopAlignedToFill(newWidth: CGFloat) -> UIImage? {
+        // 새 크기가 0 이거나 원본 너비가 0 이라 비율이 무한대면 이미지 context 를 만들다 앱이 죽는다. 원본을 돌려준다.
+        guard newWidth > 0, size.width > 0, size.height > 0 else { return self }
         // Calculate ratio used for resizing the image
         let scale = newWidth / size.width
         let newHeight = size.height * scale

@@ -39,6 +39,8 @@ open class SBUMessageSearchViewModel: SBUBaseViewModel {
     
     /// The query object that is used to perform message search in the channel.
     public private(set) var messageSearchQuery: MessageSearchQuery?
+    /// 새 검색마다 오른다. 콜백 큐에서 읽으므로 잠금으로 읽고 쓴다.
+    @SBUAtomic private var searchGeneration = 0
     
     // MARK: - Property (Private)
     weak var delegate: SBUMessageSearchViewModelDelegate?
@@ -133,7 +135,10 @@ open class SBUMessageSearchViewModel: SBUBaseViewModel {
                             $0.didReceiveError(error, isBlocker: false)
                         }
                     } else if let channel = channel {
-                        self.channel = channel
+                        // 채널 조회 결과는 Chat 콜백 큐에서 온다. channel 대입은 main에서 한다.
+                        Thread.executeOnMain { [weak self] in
+                            self?.channel = channel
+                        }
                     }
                 }
                 
@@ -212,11 +217,19 @@ open class SBUMessageSearchViewModel: SBUBaseViewModel {
         
         self.keyword = trimmedKeyword
         self.messageSearchQuery = query
+        // 새 검색마다 올린다. 콜백 큐에서 옛 검색의 오류를 알리기 직전에 가른다(query 속성은 main에서만 읽는다).
+        self.searchGeneration += 1
         
         self.delegates.forEach {
             $0.shouldUpdateLoadingState(true)
         }
         self.loadMore()
+    }
+    
+    /// 페이지 요청을 보낸다. 응답은 Chat 콜백 큐에서 온다.
+    /// `MessageSearchQuery` 가 final 이라, 테스트가 응답을 보낼 큐와 순서를 정하도록 요청만 따로 둔다.
+    func requestSearchPage(_ query: MessageSearchQuery, completionHandler: @escaping ([BaseMessage]?, SBError?) -> Void) {
+        query.loadNextPage(completionHandler: completionHandler)
     }
     
     /// Loads the following list
@@ -233,33 +246,48 @@ open class SBUMessageSearchViewModel: SBUBaseViewModel {
         }
         
         Log.info("loading next page.")
-        messageSearchQuery.loadNextPage { [weak self] messageList, error in
-            guard let self = self else { return }
-            
-            self.delegates.forEach {
-                $0.shouldUpdateLoadingState(false)
-            }
-            
-            if let error = error {
-                self.delegates.forEach {
-                    $0.didReceiveError(error, isBlocker: true)
-                }
-            } else {
-                guard let messageList = messageList else { return }
-
+        self.requestSearchPage(messageSearchQuery) { [weak self] messageList, error in
+            // 페이지 응답은 Chat 콜백 큐에서 온다. main에서 지금 query의 응답인지 먼저 가르고 결과 목록을 바꾼다.
+            // 그 사이 새 키워드로 검색했으면(query 교체) 로딩, 오류, 결과 모두 건드리지 않는다.
+            // 로딩 종료, 오류, 결과 알림은 고객이 override 하는 지점이라 develop처럼 Chat 콜백 큐에서 이 순서로 보낸다.
+            // 보내기 전과 로딩 종료 알림 뒤에 그 사이 새 검색이 없었는지 다시 본다.
+            var checkedGeneration = 0
+            var changedResults: [BaseMessage]?
+            Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+                guard let self = self, messageSearchQuery === self.messageSearchQuery else { return false }
+                checkedGeneration = self.searchGeneration
+                guard error == nil, let messageList = messageList else { return true }
+                
                 let filteredList = messageList.filter { message in
                     return SBUUtils.findIndex(of: message, in: self.searchResultList) == nil
                 }
                 
                 self.searchResultList.append(contentsOf: filteredList)
+                changedResults = self.searchResultList
+                return true
+            }, notify: { [weak self] in
+                guard let self = self, checkedGeneration == self.searchGeneration else { return }
+                self.delegates.forEach {
+                    $0.shouldUpdateLoadingState(false)
+                }
+                
+                if let error = error {
+                    guard checkedGeneration == self.searchGeneration else { return }
+                    self.delegates.forEach {
+                        $0.didReceiveError(error, isBlocker: true)
+                    }
+                    return
+                }
+                // 로딩 종료 알림 안에서 새 키워드로 검색했으면 옛 결과를 알리지 않는다.
+                guard let changedResults = changedResults, checkedGeneration == self.searchGeneration else { return }
                 self.delegates.forEach {
                     $0.searchViewModel(
                         self,
-                        didChangeSearchResults: self.searchResultList,
+                        didChangeSearchResults: changedResults,
                         needsToReload: true
                     )
                 }
-            }
+            })
         }
     }
 }

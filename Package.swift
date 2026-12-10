@@ -10,46 +10,32 @@ let package = Package(
             name: "SendbirdUIKit",
             targets: ["SendbirdUIKitTarget"]
         ),
-        .library(
-            name: "SendbirdUIMessageTemplate",
-            targets: ["SendbirdUIMessageTemplateTarget"]
-        ),
     ],
     dependencies: [
         .package(
             name: "SendbirdChatSDK",
             url: "https://github.com/sendbird/sendbird-chat-sdk-ios",
-            from: "4.39.15"
+            from: "4.39.16"
+        ),
+        .package(
+            url: "https://github.com/sendbird/sendbird-ios-distribution",
+            from: "1.0.5"
         ),
     ],
     targets: [
         .binaryTarget(
             name: "SendbirdUIKit",
-            url: "https://github.com/sendbird/sendbird-uikit-ios/releases/download/3.36.5/SendbirdUIKit.xcframework.zip", // SendbirdUIKit_URL
-            checksum: "d494998306af01e7ae9bc37c63224c0a0b2f2c92c7df10249e22a9e26321ccaa" // SendbirdUIKit_CHECKSUM
-        ),
-        .binaryTarget(
-            name: "SendbirdUIMessageTemplate",
-            url: "https://github.com/sendbird/sendbird-uikit-ios/releases/download/3.36.5/SendbirdUIMessageTemplate.xcframework.zip", // SendbirdUIMessageTemplate_URL
-            checksum: "04d68250256abf1460b6ccc3e77709638f21dbb3a5ee1b9d545436ce230a282f" // SendbirdUIMessageTemplate_CHECKSUM
+            url: "https://github.com/sendbird/sendbird-uikit-ios/releases/download/3.37.0/SendbirdUIKit.xcframework.zip", // SendbirdUIKit_URL
+            checksum: "a1b7c8e4273c7a2404271cc180f2e276dd57a1f834e4b9d6715c331e5b2ec8a2" // SendbirdUIKit_CHECKSUM
         ),
         .target(
             name: "SendbirdUIKitTarget",
             dependencies: [
                 .target(name: "SendbirdUIKit"),
-                .target(name: "SendbirdUIMessageTemplate"),
+                .product(name: "SendbirdUIMessageTemplate", package: "sendbird-ios-distribution"),
                 .product(name: "SendbirdChatSDK", package: "SendbirdChatSDK")
             ],
             path: "Framework/Dependency",
-            exclude: ["../../Sample", "../../Sources"]
-        ),
-        .target(
-            name: "SendbirdUIMessageTemplateTarget",
-            dependencies: [
-                .target(name: "SendbirdUIMessageTemplate"),
-                .product(name: "SendbirdChatSDK", package: "SendbirdChatSDK")
-            ],
-            path: "Framework/Module/MessageTemplate",
             exclude: ["../../Sample", "../../Sources"]
         ),
     ]
