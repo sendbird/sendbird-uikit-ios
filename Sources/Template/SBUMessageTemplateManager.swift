@@ -8,8 +8,8 @@
 
 import UIKit
 import SendbirdChatSDK
-#if canImport(SendbirdUIMessageTemplate)
-import SendbirdUIMessageTemplate
+#if canImport(MessageTemplateRenderer)
+import MessageTemplateRenderer
 #endif
 
 public class SBUMessageTemplateManager: NSObject {

@@ -235,18 +235,22 @@ open class SBUOpenChannelSettingsViewController: SBUBaseChannelSettingsViewContr
     // MARK: - SBUOpenChannelSettingsViewModelDelegate
     open func openChannelSettingsViewModel(_ viewModel: SBUOpenChannelSettingsViewModel,
                                            didDeleteChannel channel: OpenChannel) {
-        guard let navigationController = self.navigationController,
-              navigationController.viewControllers.count > 1 else {
-                  self.dismiss(animated: true, completion: nil)
-                  return
-              }
-        
-        for viewController in navigationController.viewControllers where viewController is SBUBaseChannelListViewController {
-            navigationController.popToViewController(viewController, animated: true)
-            return
+        // 삭제 결과는 Chat 콜백 큐에서 온다. navigation 읽기와 pop, dismiss는 main에서 한다.
+        Thread.executeOnMain { [weak self] in
+            guard let self = self else { return }
+            guard let navigationController = self.navigationController,
+                  navigationController.viewControllers.count > 1 else {
+                self.dismiss(animated: true, completion: nil)
+                return
+            }
+            
+            for viewController in navigationController.viewControllers where viewController is SBUBaseChannelListViewController {
+                navigationController.popToViewController(viewController, animated: true)
+                return
+            }
+            
+            navigationController.popToRootViewController(animated: true)
         }
-        
-        navigationController.popToRootViewController(animated: true)
     }
     
     open override func baseChannelSettingsViewModel(
@@ -256,8 +260,12 @@ open class SBUOpenChannelSettingsViewController: SBUBaseChannelSettingsViewContr
     ) {
         super.baseChannelSettingsViewModel(viewModel, didChangeChannel: channel, withContext: context)
         
-        self.listComponent?.reloadChannelInfoView()
-        self.listComponent?.reloadTableView()
+        // 수정 결과와 채널 이벤트는 Chat 콜백 큐(백그라운드일 수 있음)에서 온다. 화면 갱신은 main에서 한다.
+        Thread.executeOnMain { [weak self] in
+            guard let self = self else { return }
+            self.listComponent?.reloadChannelInfoView()
+            self.listComponent?.reloadTableView()
+        }
     }
     
     // MARK: - SBUAlertViewDelegate

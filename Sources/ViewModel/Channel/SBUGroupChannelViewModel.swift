@@ -230,10 +230,18 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
         
         SendbirdUI.connectIfNeeded { [weak self] _, error in
             if let error = error {
-                self?.delegates.forEach {
-                    $0.didReceiveError(error, isBlocker: true)
+                guard let self = self else {
+                    completionHandler?(nil, error)
+                    return
                 }
-                completionHandler?(nil, error)
+                // 겹친 로드의 다른 응답 처리 중이면 그 처리가 끝난 뒤에 알린다(develop의 응답 순서).
+                self.handleChannelLoadResponseInOrder { [self] done in
+                    self.delegates.forEach {
+                        $0.didReceiveError(error, isBlocker: true)
+                    }
+                    completionHandler?(nil, error)
+                    done()
+                }
                 return
             }
             
@@ -243,39 +251,60 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
                     completionHandler?(nil, error)
                     return
                 }
-
-                guard self.canProceed(with: channel, error: error) else {
-                    completionHandler?(nil, error)
-                    return
-                }
                 
-                self.channel = channel
-                self.channelURL = channel?.channelURL
-                // 채널 전체(description)를 문자열로 만들지 않고 URL만 남긴다.
-                Log.info("[Succeed] Load channel request: \(self.channel?.channelURL ?? "")")
-                
-                // background refresh to check if user is banned or not.
-                self.refreshChannel()
-
-                // for updating channel information when the connection state is closed at the time of initial load.
-                if SendbirdChat.getConnectState() == .closed {
-                    let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
-                    self.delegates.forEach {
-                        $0.baseChannelViewModel(
-                            self,
-                            didChangeChannel: channel,
-                            withContext: context
-                        )
+                // 같은 VM에 로드가 겹치면 앞 응답의 처리(channel 대입, 채널 변경 알림, completion, 첫 목록 시작)가
+                // 다 끝난 뒤에 이 응답을 처리한다.
+                self.handleChannelLoadResponseInOrder { [self] done in
+                    guard self.canProceed(with: channel, error: error) else {
+                        completionHandler?(nil, error)
+                        done()
+                        return
                     }
-                    completionHandler?(channel, nil)
+                    
+                    // Chat 콜백 큐를 바꾼 앱에서는 이 응답이 백그라운드에서 온다. channel 대입, 새로 고침 시작,
+                    // 첫 목록 시작(목록 비우기와 collection 생성)은 main에서 한다.
+                    // 연결이 닫혀 있을 때의 채널 변경 알림과 공개 completion은 develop처럼 Chat 콜백 큐에서 보내고, 그 뒤에 첫 목록을 시작한다.
+                    let startInitialLoad = { [weak self] in
+                        Thread.executeOnMain { [weak self] in
+                            defer { done() }
+                            guard let self = self else { return }
+                            let cachedMessages = self.flushCache(with: [])
+                            self.loadInitialMessages(
+                                startingPoint: self.startingPoint,
+                                showIndicator: true,
+                                initialMessages: cachedMessages
+                            )
+                        }
+                    }
+                    // main에 넘기는 동안 self를 잡아 둔다. 그 사이 화면이 닫혀도 공개 completion은 develop처럼 불린다.
+                    self.executeOnMainThenNotifyErrorOnCallbackQueue({
+                        self.channel = channel
+                        self.channelURL = channel?.channelURL
+                        // 채널 전체(description)를 문자열로 만들지 않고 URL만 남긴다.
+                        Log.info("[Succeed] Load channel request: \(self.channel?.channelURL ?? "")")
+                        
+                        // background refresh to check if user is banned or not.
+                        self.refreshChannel()
+                        
+                        // for updating channel information when the connection state is closed at the time of initial load.
+                        guard SendbirdChat.getConnectState() == .closed else {
+                            startInitialLoad()
+                            return false
+                        }
+                        return true
+                    }, notifyError: {
+                        let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
+                        self.delegates.forEach {
+                            $0.baseChannelViewModel(
+                                self,
+                                didChangeChannel: channel,
+                                withContext: context
+                            )
+                        }
+                        completionHandler?(channel, nil)
+                        startInitialLoad()
+                    })
                 }
-                
-                let cachedMessages = self.flushCache(with: [])
-                self.loadInitialMessages(
-                    startingPoint: self.startingPoint,
-                    showIndicator: true,
-                    initialMessages: cachedMessages
-                )
             }
         }
     }
@@ -455,11 +484,14 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
             $0.shouldUpdateLoadingState(showIndicator)
         }
         
-        self.messageCollection?.startCollection(
+        // 결과가 올 때 이 컬렉션이 이미 바뀌었으면 이전 요청의 늦은 결과이므로 버린다.
+        let collection = self.messageCollection
+        collection?.startCollection(
             initPolicy: initPolicy,
             cacheResultHandler: { [weak self] cacheResult, error in
                 // 오류 알림은 고객이 받는 지점(errorHandler)이라 develop처럼 Chat 콜백 큐에서 먼저 보낸다.
-                if let error = error {
+                // dispose한 이전 컬렉션의 대기 요청은 collectionDisposed로 끝난다. 이미 새 컬렉션으로 바뀐 뒤라 앱에 알리지 않는다.
+                if let error = error, error.code != ChatError.collectionDisposed.rawValue {
                     self?.delegates.forEach {
                         $0.didReceiveError(error, isBlocker: false)
                     }
@@ -468,6 +500,7 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
                 // main에서 불리면 지금처럼 바로 실행된다.
                 Thread.executeOnMain { [weak self] in
                     guard let self else { return }
+                    guard self.messageCollection === collection else { return }
                 
                     defer { self.displaysLocalCachedListFirst = false }
                 
@@ -490,6 +523,7 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
                 // 오류 알림은 develop처럼 대기 메시지와 로딩 상태 정리 뒤에 Chat 콜백 큐에서 보낸다. main에서 불리면 지금처럼 바로 실행된다.
                 self?.executeOnMainThenNotifyErrorOnCallbackQueue({ [weak self] in
                     guard let self else { return false }
+                    guard self.messageCollection === collection else { return false }
 
                     self.loadInitialPendingMessages()
 
@@ -557,7 +591,8 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
         
         messageCollection.loadPrevious { [weak self] messages, error in
             // 오류 알림은 고객이 받는 지점(errorHandler)이라 develop처럼 Chat 콜백 큐에서 먼저 보낸다.
-            if let error = error {
+            // dispose한 이전 컬렉션의 대기 요청은 collectionDisposed로 끝난다. 이미 새 컬렉션으로 바뀐 뒤라 앱에 알리지 않는다.
+            if let error = error, error.code != ChatError.collectionDisposed.rawValue {
                 self?.delegates.forEach {
                     $0.didReceiveError(error, isBlocker: false)
                 }
@@ -570,6 +605,7 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
                     self.prevLock.unlock()
                 }
 
+                guard self.messageCollection === messageCollection else { return }
                 guard error == nil else { return }
 
                 guard let messages = messages,
@@ -607,7 +643,8 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
         
         messageCollection.loadNext { [weak self] messages, error in
             // 오류 알림은 고객이 받는 지점(errorHandler)이라 develop처럼 Chat 콜백 큐에서 먼저 보낸다.
-            if let error = error {
+            // dispose한 이전 컬렉션의 대기 요청은 collectionDisposed로 끝난다. 이미 새 컬렉션으로 바뀐 뒤라 앱에 알리지 않는다.
+            if let error = error, error.code != ChatError.collectionDisposed.rawValue {
                 self?.delegates.forEach {
                     $0.didReceiveError(error, isBlocker: false)
                 }
@@ -621,6 +658,7 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
                     self.isLoadingNext = false
                 }
 
+                guard self.messageCollection === messageCollection else { return }
                 guard error == nil else { return }
                 guard let messages = messages else { return }
 
@@ -678,7 +716,7 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
     
     func markAsRead(completionHandler: SendbirdChatSDK.SBErrorHandler?) {
         if let channel = self.channel as? GroupChannel,
-              SendbirdChat.getConnectState() == .open {
+           self.isChatConnectionOpen {
             channel.markAsRead(completionHandler: completionHandler)
         }
     }
@@ -864,14 +902,23 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
                     self.query = channel.createMemberListQuery(params: params)
                     
                     self.query?.loadNextPage { [weak self] members, _ in
-                        guard let self = self else { return }
-                        self.suggestedMemberList = SBUUser.convertUsers(members)
-                        self.delegates.forEach {
-                            $0.groupChannelViewModel(
-                                self,
-                                didReceiveSuggestedMentions: self.suggestedMemberList
-                            )
-                        }
+                        // super 그룹의 추천 응답은 Chat 콜백 큐에서 온다. 추천 목록 대입은 main에서 한다.
+                        // 추천 알림은 고객이 override 하는 지점이라 develop처럼 Chat 콜백 큐에서 보낸다. 기본 화면은 받은 뒤 main에서 그린다.
+                        // 일반 그룹 채널의 추천은 debouncer(main)에서 바로 알린다.
+                        let suggestedMembers = SBUUser.convertUsers(members)
+                        Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+                            guard let self = self else { return false }
+                            self.suggestedMemberList = suggestedMembers
+                            return true
+                        }, notify: { [weak self] in
+                            guard let self = self else { return }
+                            self.delegates.forEach {
+                                $0.groupChannelViewModel(
+                                    self,
+                                    didReceiveSuggestedMentions: suggestedMembers
+                                )
+                            }
+                        })
                     }
                 } else {
                     guard channel.members.count > 0 else {
@@ -913,6 +960,8 @@ open class SBUGroupChannelViewModel: SBUBaseChannelViewModel {
     private func createCollectionIfNeeded(startingPoint: Int64) {
         // GroupChannel only
         guard let channel = self.channel as? GroupChannel else { return }
+        // 다시 불러올 때 이전 컬렉션이 살아 있으면 늦은 결과와 이벤트가 새 목록을 덮으므로 먼저 dispose한다.
+        self.messageCollection?.dispose()
         self.messageCollection = SendbirdChat.createMessageCollection(
             channel: channel,
             startingPoint: startingPoint,
@@ -951,6 +1000,8 @@ extension SBUGroupChannelViewModel: MessageCollectionDelegate {
         // (수정 뒤 삭제처럼 이어 온 콜백의 목록 변경 순서가 뒤집히지 않게). main에서 불리면 지금처럼 바로 실행된다.
         Thread.executeOnMain { [weak self] in
             guard let self else { return }
+            // dispose한 이전 컬렉션이 보낸 콜백은 지금 목록과 맞지 않으므로 버린다.
+            guard collection === self.messageCollection else { return }
             // -> pending, -> receive new message
 
             // message thread case exception
@@ -1008,6 +1059,7 @@ extension SBUGroupChannelViewModel: MessageCollectionDelegate {
         // (수정 뒤 삭제처럼 이어 온 콜백의 목록 변경 순서가 뒤집히지 않게). main에서 불리면 지금처럼 바로 실행된다.
         Thread.executeOnMain { [weak self] in
             guard let self else { return }
+            guard collection === self.messageCollection else { return }
             // 업로드가 취소된 메시지는 보내는 중 상태로 온다. 그대로 넣으면 「전송 중」으로 남으므로 대기 메시지에서 뺀다.
             if context.source == .localMessageCanceled {
                 self.deleteResendableMessages(requestIds: messages.map(\.requestId), needReload: true)
@@ -1038,10 +1090,17 @@ extension SBUGroupChannelViewModel: MessageCollectionDelegate {
                             keepsScroll: false
                         )
                     }
-                    self.upsertMessagesInList(
-                        messages: [streamMessage],
-                        needReload: false
-                    )
+                    // 1초 사이에 메시지가 지워졌거나(목록에 없음) 더 새 수정본(updatedAt != 0)이 반영됐거나
+                    // 다시 불러와 컬렉션이 바뀌었으면, 이 옛 스트림 사본으로 목록을 되돌리지 않는다.
+                    // delegate 호출은 앱이 보는 동작이라 이 조건과 무관하게 보낸다.
+                    if collection === self.messageCollection,
+                       let current = self.messageList.first(where: { $0.messageId == streamMessage.messageId }),
+                       current.updatedAt == 0 {
+                        self.upsertMessagesInList(
+                            messages: [streamMessage],
+                            needReload: false
+                        )
+                    }
                     self.lastestStreamingMessage = nil
                 }
                 return
@@ -1091,6 +1150,7 @@ extension SBUGroupChannelViewModel: MessageCollectionDelegate {
         // (수정 뒤 삭제처럼 이어 온 콜백의 목록 변경 순서가 뒤집히지 않게). main에서 불리면 지금처럼 바로 실행된다.
         Thread.executeOnMain { [weak self] in
             guard let self else { return }
+            guard collection === self.messageCollection else { return }
             Log.info("messageCollection deletedMessages : \(messages.count)")
             self.delegates.forEach {
                 $0.baseChannelViewModel(self, deletedMessages: messages)
@@ -1198,8 +1258,9 @@ extension SBUGroupChannelViewModel: MessageCollectionDelegate {
         // (수정 뒤 삭제처럼 이어 온 콜백의 목록 변경 순서가 뒤집히지 않게). main에서 불리면 지금처럼 바로 실행된다.
         Thread.executeOnMain { [weak self] in
             guard let self else { return }
+            guard collection === self.messageCollection else { return }
             Log.info("messageCollection didDetectHugeGap")
-            collection.dispose()
+            // 이 컬렉션은 아래 loadInitialMessages가 새 컬렉션을 만들 때 dispose한다.
         
             var startingPoint: Int64?
             let indexPathsForStartingPoint = self.dataSource?.groupChannelViewModel(self, startingPointIndexPathsForChannel: self.channel as? GroupChannel)
@@ -1374,12 +1435,19 @@ extension SBUGroupChannelViewModel {
     open override func didSucceedReconnection() {
         super.didSucceedReconnection()
         
-        if self.hasNext() {
-            self.messageCache?.loadNext()
-        }
-        
-        self.markAsReadIfAppropriate { [weak self] _ in
-            self?.refreshChannel()
+        // 재연결 알림은 Chat 콜백 큐에서 온다. collection, 캐시와 channel은 main이 바꾸므로 다음 쪽 요청과
+        // 읽음 처리, 그 뒤 새로 고침은 main에서 시작한다. main에서 불리면 지금처럼 바로 실행된다.
+        Thread.executeOnMain { [weak self] in
+            guard let self = self else { return }
+            if self.hasNext() {
+                self.messageCache?.loadNext()
+            }
+            
+            self.markAsReadIfAppropriate { [weak self] _ in
+                Thread.executeOnMain { [weak self] in
+                    self?.refreshChannel()
+                }
+            }
         }
     }
 }

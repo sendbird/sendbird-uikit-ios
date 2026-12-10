@@ -7,8 +7,8 @@
 //
 
 import UIKit
-#if canImport(SendbirdUIMessageTemplate)
-import SendbirdUIMessageTemplate
+#if canImport(MessageTemplateRenderer)
+import MessageTemplateRenderer
 #endif
 
 extension TemplateSyntax.Body {

@@ -543,7 +543,7 @@ open class SBUMessageThreadViewModel: SBUBaseChannelViewModel {
                 
                     self.updateLastUpdatedTimestamp(messages: messages)
                 
-                    self.upsertMessagesInList(messages: messages, needReload: true)
+                    self.upsertMessagesInList(messages: self.discardingStaleMessages(messages), needReload: true)
                 
                     self.isLoadingPrev = false
                 }
@@ -606,7 +606,7 @@ open class SBUMessageThreadViewModel: SBUBaseChannelViewModel {
                     }
                     self.updateLastUpdatedTimestamp(messages: messages)
                 
-                    self.upsertMessagesInList(messages: messages, needReload: true)
+                    self.upsertMessagesInList(messages: self.discardingStaleMessages(messages), needReload: true)
                     return false
                 }, notifyError: { [weak self] in
                     guard let error = error else { return }
@@ -1217,7 +1217,7 @@ open class SBUMessageThreadViewModel: SBUBaseChannelViewModel {
                     keepsScroll: false
                 )
             }
-            self.upsertMessagesInList(messages: updatedMessages, needReload: true)
+            self.upsertMessagesInList(messages: self.discardingStaleMessages(updatedMessages), needReload: true)
             
         }
         if let deletedMessageIds = deletedMessageIds,
@@ -1240,7 +1240,7 @@ open class SBUMessageThreadViewModel: SBUBaseChannelViewModel {
                 keepsScroll: true
             )
         }
-        self.upsertMessagesInList(messages: addedMessages, needReload: true)
+        self.upsertMessagesInList(messages: self.discardingStaleMessages(addedMessages), needReload: true)
         
         Log.info("Loaded added messages : \(addedMessages.count), hasNext : \(String(describing: self.hasNext))")
         
@@ -1291,14 +1291,22 @@ open class SBUMessageThreadViewModel: SBUBaseChannelViewModel {
                     self.query = channel.createMemberListQuery(params: params)
                     
                     self.query?.loadNextPage { [weak self] members, _ in
-                        guard let self = self else { return }
-                        self.suggestedMemberList = SBUUser.convertUsers(members)
-                        self.delegates.forEach {
-                            $0.messageThreadViewModel(
-                                self,
-                                didReceiveSuggestedMentions: self.suggestedMemberList
-                            )
-                        }
+                        // super 그룹의 추천 응답은 Chat 콜백 큐에서 온다. 추천 목록 대입은 main에서 한다.
+                        // 추천 알림은 고객이 override 하는 지점이라 develop처럼 Chat 콜백 큐에서 보낸다. 기본 화면은 받은 뒤 main에서 그린다.
+                        let suggestedMembers = SBUUser.convertUsers(members)
+                        Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+                            guard let self = self else { return false }
+                            self.suggestedMemberList = suggestedMembers
+                            return true
+                        }, notify: { [weak self] in
+                            guard let self = self else { return }
+                            self.delegates.forEach {
+                                $0.messageThreadViewModel(
+                                    self,
+                                    didReceiveSuggestedMentions: suggestedMembers
+                                )
+                            }
+                        })
                     }
                 } else {
                     guard channel.members.count > 0 else {
@@ -1387,6 +1395,7 @@ open class SBUMessageThreadViewModel: SBUBaseChannelViewModel {
         self.resetLastUpdatedTimestamp()
         
         self.messageCache = nil
+        self.deletedMessageIds.removeAll()
         self.resetMessageListParams()
         self.isScrollToInitialPositionFinish = false
     }
@@ -1583,6 +1592,7 @@ extension SBUMessageThreadViewModel: GroupChannelDelegate {
                 }
             } else {
                 Log.info("Message was deleted: \(messageId)")
+                self.deletedMessageIds.insert(messageId)
 
                 for message in self.messageList where message.messageId == messageId {
                     self.delegates.forEach {

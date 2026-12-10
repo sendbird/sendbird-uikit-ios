@@ -83,6 +83,11 @@ public class SBUQuoteMessageInputViewParams {
     /// - Parameter message: The `BaseMessage` instance that the new instance is based on.
     public init(message: BaseMessage) {
         self.message = message
-        self.quotedMessageNickname = SBUUser(user: message.sender!).refinedNickname()
+        // 보낸 사람이 없는 메시지도 있다. 답장 말풍선(SBUQuotedBaseMessageViewParams)처럼 이름 없음으로 보여 준다.
+        if let sender = message.sender {
+            self.quotedMessageNickname = SBUUser(user: sender).refinedNickname()
+        } else {
+            self.quotedMessageNickname = SBUStringSet.User_No_Name
+        }
     }
 }

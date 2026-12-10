@@ -370,7 +370,10 @@ open class SBUModerationsViewController: SBUBaseViewController, SBUModerationsMo
     open func moderationsViewModel(_ viewModel: SBUModerationsViewModel,
                                    didChangeChannel channel: BaseChannel?,
                                    withContext context: MessageContext) {
-        self.updateStyles()
+        // 얼림, 얼림 해제 결과는 Chat 콜백 큐에서 온다. 스타일 갱신은 main에서 한다.
+        Thread.executeOnMain { [weak self] in
+            self?.updateStyles()
+        }
     }
 }
 

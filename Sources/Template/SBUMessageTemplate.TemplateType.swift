@@ -8,8 +8,8 @@
 
 import UIKit
 import SendbirdChatSDK
-#if canImport(SendbirdUIMessageTemplate)
-import SendbirdUIMessageTemplate
+#if canImport(MessageTemplateRenderer)
+import MessageTemplateRenderer
 #endif
 
 extension SBUMessageTemplate {
@@ -113,8 +113,8 @@ extension SBUMessageTemplate.TemplateType {
 }
 
 extension SBUMessageTemplate.TemplateType: MessageTemplateProvider {
-#if canImport(SendbirdUIMessageTemplate)
-    typealias TemplateModel = SendbirdUIMessageTemplate.MessageTemplate
+#if canImport(MessageTemplateRenderer)
+    typealias TemplateModel = MessageTemplateRenderer.MessageTemplate
 #else
     typealias TemplateModel = MessageTemplate
 #endif
@@ -134,7 +134,7 @@ extension SBUMessageTemplate.TemplateType {
             return .init(messageId: message.messageId, key: data.templateKey, datas: data.templateVariables, views: [:])
         case .message:
             guard let data = message.templateMessageData else { return nil }
-            return .init(messageId: message.messageId, key: data.key, datas: data.variables, views: data.viewVariables)
+            return .init(messageId: message.messageId, key: data.key, datas: data.variables, views: TemplateViewVariable.viewVariables(from: data.viewVariables))
         }
     }
     
@@ -142,6 +142,6 @@ extension SBUMessageTemplate.TemplateType {
         let messageId: Int64
         let key: String
         let datas: [String: Any]
-        let views: [String: [SendbirdChatSDK.TemplateMessageData.SimpleTemplateData]]
+        let views: [String: [TemplateViewVariable]]
     }
 }

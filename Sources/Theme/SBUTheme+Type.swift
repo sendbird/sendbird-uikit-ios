@@ -7,7 +7,7 @@
 //
 
 import UIKit
-import SendbirdUIMessageTemplate
+import MessageTemplateRenderer
 
 extension SBUTheme {
     static func defaultTheme(currentClass: Any) -> AnyObject {
@@ -43,7 +43,7 @@ extension SBUTheme {
             return SBUTheme.messageSearchResultCellTheme
         } else if type(of: currentClass) == type(of: SBUCreateOpenChannelTheme.self) {
             return SBUTheme.createOpenChannelTheme
-        } else if type(of: currentClass) == type(of: SendbirdUIMessageTemplate.TemplateTheme.self) {
+        } else if type(of: currentClass) == type(of: MessageTemplateRenderer.TemplateTheme.self) {
             return SBUTheme.messageTemplateTheme
         } else if type(of: currentClass) == type(of: SBUVoiceMessageInputTheme.self) {
             return SBUTheme.voiceMessageInputTheme

@@ -321,7 +321,8 @@ extension SBUUtils {
         }
         defer { try? fileManager.removeItem(at: copyURL) }
         do {
-            return try Data(contentsOf: copyURL, options: .mappedIfSafe)
+            // .mappedIfSafe 는 내장 디스크가 아니면 매핑하지 않고 통째로 읽는다. SDK 만 아는 사본이라 디스크 종류와 무관하게 매핑한다.
+            return try Data(contentsOf: copyURL, options: .alwaysMapped)
         } catch {
             return try Data(contentsOf: url)
         }

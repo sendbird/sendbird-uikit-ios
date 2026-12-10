@@ -113,11 +113,9 @@ extension SBUBaseChannelViewController {
                 UIResponder.keyboardFrameEndUserInfoKey
             ] as? NSValue else { return }
             
-            let userInfo = notification.userInfo!
-            let beginFrameValue = (userInfo[UIResponder.keyboardFrameBeginUserInfoKey] as? NSValue)!
-            let beginFrame = beginFrameValue.cgRectValue
-            let endFrameValue = (userInfo[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)!
-            let endFrame = endFrameValue.cgRectValue
+            // 시작 프레임이 없는 알림도 있어 강제 언래핑하지 않는다. 없으면 아래 시작 프레임 비교만 건너뛴다.
+            let beginFrame = (notification.userInfo?[UIResponder.keyboardFrameBeginUserInfoKey] as? NSValue)?.cgRectValue
+            let endFrame = keyboardFrame.cgRectValue
             
             // iOS 14 bug, keyboardWillShow is called instead of keyboardWillHide.
             let windowBounds = UIApplication.shared.currentWindow?.bounds ?? .zero
@@ -126,7 +124,7 @@ extension SBUBaseChannelViewController {
                 return
             }
             
-            if beginFrame.origin.equalTo(endFrame.origin) && beginFrame.height != endFrame.height {
+            if let beginFrame, beginFrame.origin.equalTo(endFrame.origin) && beginFrame.height != endFrame.height {
                 return
             }
             

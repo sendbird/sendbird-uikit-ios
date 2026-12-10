@@ -19,8 +19,9 @@ public class SBUEmojiManager {
     /// Serial queue for the `UserDefaults` cache: read/decode on restore, serialize/write on save.
     /// No explicit QoS: it inherits the submitter's (the connect flow runs on the main queue).
     static let cacheQueue = DispatchQueue(label: "\(SBUConstant.bundleIdentifier).queue.emoji.cache")
-    /// Main-thread only.
-    private var container: EmojiContainer?
+    /// Assigned on the main thread only.
+    // 공개 조회 함수(getAllEmojis 등)는 아무 스레드에서나 불린다. main의 교체와 겹쳐도 읽기가 깨지지 않게 잠금으로 읽고 쓴다.
+    @SBUAtomic private var container: EmojiContainer?
     /// Hash of the container currently persisted in `UserDefaults`. Main-thread only.
     private var persistedEmojiHash: String?
     private var emojiHash: String? {
@@ -217,7 +218,7 @@ public class SBUEmojiManager {
     
     /// Main-thread only. Assigns the container and, if `persist` is set and the hash differs from the
     /// persisted one, serializes and writes it to `UserDefaults` on `cacheQueue`.
-    private func setContainer(_ container: EmojiContainer, persist: Bool) {
+    func setContainer(_ container: EmojiContainer, persist: Bool) {
         self.container = container
         
         guard persist, container.emojiHash != self.persistedEmojiHash else { return }

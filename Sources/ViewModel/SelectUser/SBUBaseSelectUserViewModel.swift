@@ -34,6 +34,9 @@ public protocol SBUBaseSelectUserViewModelDataSource: AnyObject {
 open class SBUBaseSelectUserViewModel: SBUBaseViewModel {
     // MARK: - Constants
     static let limit: UInt = 20
+    /// 참여자만 든 페이지를 이어 읽는 최대 횟수. 같은 페이지를 끝없이 주는 dataSource 를 멈추기 위한 값이다.
+    /// iPhone main 스레드의 1 MiB 기준으로 예전 최적화 빌드의 약 3,000 재귀 단계, 최대 약 6,000회 읽기보다 넉넉히 둔다.
+    static let maxJoinedOnlyPageReads = 10_000
     
     // MARK: - Property (Public)
     public internal(set) var channel: BaseChannel?
@@ -224,6 +227,9 @@ open class SBUBaseSelectUserViewModel: SBUBaseViewModel {
             default:
                 break
             }
+        } else {
+            // 커스텀 목록에서 users 가 없으면 목록 끝이다. 로딩 상태를 풀어 뒤의 reset 과 다음 목록 요청을 막지 않는다.
+            self.isLoading = false
         }
     }
     
@@ -296,16 +302,27 @@ open class SBUBaseSelectUserViewModel: SBUBaseViewModel {
             return
         }
         
-        let filteredUsers = users.filter { joinedUserIds.contains($0.userId) == false }
+        var filteredUsers = users.filter { joinedUserIds.contains($0.userId) == false }
+        if filteredUsers.isEmpty, self.useCustomizedUsers {
+            // 다음 목록을 재귀로 받으면 이미 참여한 사용자만 계속 주는 dataSource 에서 스택이 넘친다. 여기서 이어 읽는다.
+            // dataSource 는 부를 때마다 다음 목록을 주므로 한 번씩만 읽는다. 목록 끝은 nil 이나 빈 배열이다.
+            var reads = 0
+            while filteredUsers.isEmpty,
+                  let nextUsers = self.baseDataSource?.nextUserList(), !nextUsers.isEmpty {
+                reads += 1
+                filteredUsers = nextUsers.filter { joinedUserIds.contains($0.userId) == false }
+                // 참여자만 든 페이지를 끝없이 주는 dataSource 는 고정 상한에서 멈춘다. 목록 끝과 구분해 남긴다.
+                if filteredUsers.isEmpty, reads >= Self.maxJoinedOnlyPageReads {
+                    Log.warning("Stopped reading next user lists after \(reads) pages of joined users only.")
+                    break
+                }
+            }
+        }
+        
         if filteredUsers.isEmpty {
-            let nextUserList = (self.baseDataSource?.nextUserList()?.count ?? 0) > 0
-            ? self.baseDataSource?.nextUserList()
-                : nil
+            guard !self.useCustomizedUsers else { return }
             // FIXME: member list 다음 목록을 제대로 못가져옴. 우선 loading 상태 해제가 되야하고, 해제가되면, 리스트 받아오는게 이미 가져온 목록이 있어도 limit 만큼 가져와야함
-            self.loadNextUserList(
-                reset: false,
-                users: self.useCustomizedUsers ? nextUserList : nil
-            )
+            self.loadNextUserList(reset: false, users: nil)
         } else {
             self.userList += filteredUsers
             self.baseDelegates.forEach { $0.baseSelectedUserViewModel(

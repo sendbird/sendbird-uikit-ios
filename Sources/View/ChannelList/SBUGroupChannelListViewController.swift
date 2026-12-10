@@ -491,8 +491,11 @@ open class SBUGroupChannelListViewController: SBUBaseChannelListViewController, 
     
     // MARK: - SBUCommonViewModelDelegate
     open func connectionStateDidChange(_ isConnected: Bool) {
-        if isConnected {
-            self.loadChannelTypeSelector()
+        // 연결 알림은 Chat 콜백 큐에서 온다. 채널 종류 선택 뷰는 main에서 붙인다.
+        Thread.executeOnMain { [weak self] in
+            if isConnected {
+                self?.loadChannelTypeSelector()
+            }
         }
     }
     
@@ -505,10 +508,14 @@ open class SBUGroupChannelListViewController: SBUBaseChannelListViewController, 
         self.errorHandler(error?.description ?? "")
         
         if isBlocker {
-            self.viewModel?.reset()
-            
-            self.listComponent?.updateEmptyView(type: .error)
-            self.listComponent?.reloadTableView()
+            // 오류는 Chat 콜백 큐에서 온다. 목록 비우기와 빈 화면 갱신은 main에서 한다. errorHandler는 받은 큐에서 그대로 부른다.
+            Thread.executeOnMain { [weak self] in
+                guard let self = self else { return }
+                self.viewModel?.reset()
+                
+                self.listComponent?.updateEmptyView(type: .error)
+                self.listComponent?.reloadTableView()
+            }
         }
     }
     

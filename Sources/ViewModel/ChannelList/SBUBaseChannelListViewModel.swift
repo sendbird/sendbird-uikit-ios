@@ -65,7 +65,10 @@ open class SBUBaseChannelListViewModel: SBUBaseViewModel {
                 $0.connectionStateDidChange(true)
             }
             
-            self?.loadNextChannelList(reset: true)
+            // 연결이 안 된 채 열면 이 completion은 Chat 콜백 큐에서 온다. 목록 비우기와 첫 페이지 시작(채널 목록, collection 교체)은 main에서 한다.
+            Thread.executeOnMain { [weak self] in
+                self?.loadNextChannelList(reset: true)
+            }
         }
     }
     

@@ -135,7 +135,7 @@ extension SBUTheme {
         get { groupChannelCellTheme }
     }
     
-    @available(*, deprecated, renamed: "SendbirdUIMessageTemplate.TemplateTheme") // 3.34.1
+    @available(*, deprecated, renamed: "MessageTemplateRenderer.TemplateTheme") // 3.34.1
     public static var messageTemplateTheme: SBUMessageTemplateTheme {
         get { shared.messageTemplateTheme }
         set { shared.messageTemplateTheme = newValue }

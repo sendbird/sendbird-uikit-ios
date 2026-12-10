@@ -68,28 +68,46 @@ open class SBUBaseChannelSettingsViewModel: SBUBaseViewModel {
     public func loadChannel(channelURL: String, type: ChannelType) {
         self.baseDelegates.forEach { $0.shouldUpdateLoadingState(true) }
         
+        // 이 VM이 Chat 콜백에서 보내는 알림은 모두 main을 한 번 거친 뒤 Chat 콜백 큐에서 보낸다(성공, 실패, 채널 이벤트 모두).
+        // 길이 같아야 콜백 큐를 main 밖으로 바꾼 앱에서도 develop처럼 응답이 온 순서대로 알린다. main에서 불리면 바로 실행된다.
+        // 응답 하나의 알림은 콜백 큐 블록 하나로 develop 순서대로 보낸다. 동시 실행 큐를 쓰는 앱에서도 겹치거나 뒤집히지 않는다.
         SendbirdUI.connectIfNeeded { [weak self] _, error in
             guard let self = self else { return }
-            defer { self.baseDelegates.forEach { $0.shouldUpdateLoadingState(false) } }
             
             if let error = error {
-                self.baseDelegates.forEach { $0.didReceiveError(error, isBlocker: false) }
+                Thread.notifyOnCallbackQueueAfterMain { [self] in
+                    self.baseDelegates.forEach { $0.didReceiveError(error, isBlocker: false) }
+                    self.baseDelegates.forEach { $0.shouldUpdateLoadingState(false) }
+                }
             } else {
+                // develop처럼 채널 조회를 시작한 뒤 로딩을 푼다. 조회 결과는 따로 오는 응답이다.
+                defer {
+                    Thread.notifyOnCallbackQueueAfterMain { [self] in
+                        self.baseDelegates.forEach { $0.shouldUpdateLoadingState(false) }
+                    }
+                }
+
                 let completionHandler: ((BaseChannel?, SBError?) -> Void) = { [weak self] channel, error in
                     
                     guard let self = self else { return }
                     
                     if let error = error {
-                        self.baseDelegates.forEach { $0.didReceiveError(error, isBlocker: false) }
+                        Thread.notifyOnCallbackQueueAfterMain { [self] in
+                            self.baseDelegates.forEach { $0.didReceiveError(error, isBlocker: false) }
+                        }
                     } else if let channel = channel {
-                        self.channel = channel
-                        
-                        let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
-                        self.baseDelegates.forEach { $0.baseChannelSettingsViewModel(
-                            self,
-                            didChangeChannel: channel,
-                            withContext: context
-                        ) }
+                        // main이 화면을 그리며 channel을 읽으므로 대입은 main에서 하고, 채널 변경 알림은 develop처럼 콜백 큐에서 보낸다.
+                        Thread.executeOnMainThenNotifyOnCallbackQueue({ [self] in
+                            self.channel = channel
+                            return true
+                        }, notify: { [self] in
+                            let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
+                            self.baseDelegates.forEach { $0.baseChannelSettingsViewModel(
+                                self,
+                                didChangeChannel: channel,
+                                withContext: context
+                            ) }
+                        })
                     }
                 }
                 
@@ -114,42 +132,64 @@ open class SBUBaseChannelSettingsViewModel: SBUBaseViewModel {
 
 // MARK: - BaseChannelDelegate
 extension SBUBaseChannelSettingsViewModel: BaseChannelDelegate {
+    /// 채널 이벤트가 이 화면 채널의 것인지 main에서 판정하고, 맞으면 Chat 콜백 큐에서 알린다.
+    /// 이 VM의 응답(main 작업 뒤 콜백 큐 알림)과 같은 길이라 콜백 큐 알림이 도착 순서대로 나간다. main에서 불리면 바로 실행된다.
+    func notifyEventIfCurrentChannel(_ channelURL: String, notify: @escaping () -> Void) {
+        Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+            self?.channelURL == channelURL
+        }, notify: notify)
+    }
+    
     public func channelWasChanged(_ channel: BaseChannel) {
-        guard self.channelURL == channel.channelURL else { return }
-        
-        let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
-        self.baseDelegates.forEach { $0.baseChannelSettingsViewModel(
-            self,
-            didChangeChannel: channel,
-            withContext: context
-        ) }
+        self.notifyEventIfCurrentChannel(channel.channelURL) { [weak self] in
+            guard let self = self else { return }
+            let context = MessageContext(source: .eventChannelChanged, sendingStatus: .succeeded)
+            self.baseDelegates.forEach { $0.baseChannelSettingsViewModel(
+                self,
+                didChangeChannel: channel,
+                withContext: context
+            ) }
+        }
     }
     open func channelDidUpdateOperators(_ channel: BaseChannel) {
-        guard self.channelURL == channel.channelURL else { return }
-        if let channel = self.channel as? GroupChannel {
-            if channel.myRole != .operator {
-                self.baseDelegates.forEach { $0.baseChannelSettingsViewModel(self, shouldDismissForChannelSettings: channel) }
-                return
+        // 운영자 여부는 channel 대입(채널 조회, 수정 결과)과 같은 main에서 읽는다.
+        // 화면 닫기 알림은 develop처럼 Chat 콜백 큐에서 보낸다. main에서 불리면 둘 다 바로 실행된다.
+        var dismissedChannel: BaseChannel?
+        Thread.executeOnMainThenNotifyOnCallbackQueue({ [weak self] in
+            guard let self = self, self.channelURL == channel.channelURL else { return false }
+            if let channel = self.channel as? GroupChannel {
+                guard channel.myRole != .operator else { return false }
+                dismissedChannel = channel
+                return true
+            } else if let channel = self.channel as? OpenChannel {
+                let userId = SBUGlobals.currentUser?.userId ?? ""
+                guard !channel.isOperator(userId: userId) else { return false }
+                dismissedChannel = channel
+                return true
             }
-        } else if let channel = self.channel as? OpenChannel {
-            let userId = SBUGlobals.currentUser?.userId ?? ""
-            if !channel.isOperator(userId: userId) {
-                self.baseDelegates.forEach { $0.baseChannelSettingsViewModel(self, shouldDismissForChannelSettings: channel) }
-                return
+            return false
+        }, notify: { [weak self] in
+            guard let self = self else { return }
+            self.baseDelegates.forEach {
+                $0.baseChannelSettingsViewModel(self, shouldDismissForChannelSettings: dismissedChannel)
             }
-        }
+        })
     }
     
     public func channel(_ channel: BaseChannel, userWasBanned user: RestrictedUser) {
-        guard self.channelURL == channel.channelURL else { return }
         guard let userId = SBUGlobals.currentUser?.userId,
               user.userId == userId else { return }
         
-        self.baseDelegates.forEach { $0.baseChannelSettingsViewModel(self, shouldDismissForChannelSettings: nil) }
+        self.notifyEventIfCurrentChannel(channel.channelURL) { [weak self] in
+            guard let self = self else { return }
+            self.baseDelegates.forEach { $0.baseChannelSettingsViewModel(self, shouldDismissForChannelSettings: nil) }
+        }
     }
     
     public func channelWasDeleted(_ channelURL: String, channelType: ChannelType) {
-        guard self.channelURL == channelURL else { return }
-        self.baseDelegates.forEach { $0.baseChannelSettingsViewModel(self, shouldDismissForChannelSettings: nil) }
+        self.notifyEventIfCurrentChannel(channelURL) { [weak self] in
+            guard let self = self else { return }
+            self.baseDelegates.forEach { $0.baseChannelSettingsViewModel(self, shouldDismissForChannelSettings: nil) }
+        }
     }
 }

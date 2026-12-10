@@ -8,16 +8,16 @@
 import Foundation
 
 import UIKit
-#if canImport(SendbirdUIMessageTemplate)
-import SendbirdUIMessageTemplate
+#if canImport(MessageTemplateRenderer)
+import MessageTemplateRenderer
 #endif
 
-@available(*, deprecated, renamed: "SendbirdUIMessageTemplate.TemplateTheme")
+@available(*, deprecated, renamed: "MessageTemplateRenderer.TemplateTheme")
 extension SBUMessageTemplateTheme {
-#if canImport(SendbirdUIMessageTemplate)
+#if canImport(MessageTemplateRenderer)
     static var internal_light: SBUMessageTemplateTheme {
         get {
-            let theme = SendbirdUIMessageTemplate.TemplateTheme.light
+            let theme = MessageTemplateRenderer.TemplateTheme.light
             return SBUMessageTemplateTheme(
                 textFont: theme.textFont,
                 textColor: theme.textColor,
@@ -28,7 +28,7 @@ extension SBUMessageTemplateTheme {
             )
         }
         set {
-            SendbirdUIMessageTemplate.TemplateTheme.light = SendbirdUIMessageTemplate.TemplateTheme(
+            MessageTemplateRenderer.TemplateTheme.light = MessageTemplateRenderer.TemplateTheme(
                 textFont: newValue.textFont,
                 textColor: newValue.textColor,
                 textButtonFont: newValue.textButtonFont,
@@ -41,7 +41,7 @@ extension SBUMessageTemplateTheme {
     
     static var internal_dark: SBUMessageTemplateTheme {
         get {
-            let theme = SendbirdUIMessageTemplate.TemplateTheme.dark
+            let theme = MessageTemplateRenderer.TemplateTheme.dark
             return SBUMessageTemplateTheme(
                 textFont: theme.textFont,
                 textColor: theme.textColor,
@@ -52,7 +52,7 @@ extension SBUMessageTemplateTheme {
             )
         }
         set {
-            SendbirdUIMessageTemplate.TemplateTheme.dark = SendbirdUIMessageTemplate.TemplateTheme(
+            MessageTemplateRenderer.TemplateTheme.dark = MessageTemplateRenderer.TemplateTheme(
                 textFont: newValue.textFont,
                 textColor: newValue.textColor,
                 textButtonFont: newValue.textButtonFont,
@@ -66,7 +66,7 @@ extension SBUMessageTemplateTheme {
     static var internal_defaultLight: SBUMessageTemplateTheme {
         let theme = SBUMessageTemplateTheme()
         
-        let light = SendbirdUIMessageTemplate.TemplateTheme.defaultLight
+        let light = MessageTemplateRenderer.TemplateTheme.defaultLight
         theme.textFont = light.textFont
         theme.textColor = light.textColor
         theme.textButtonFont = light.textButtonFont
@@ -78,7 +78,7 @@ extension SBUMessageTemplateTheme {
     
     static var internal_defaultDark: SBUMessageTemplateTheme {
         let theme = SBUMessageTemplateTheme()
-        let dark = SendbirdUIMessageTemplate.TemplateTheme.defaultDark
+        let dark = MessageTemplateRenderer.TemplateTheme.defaultDark
         theme.textFont = dark.textFont
         theme.textColor = dark.textColor
         theme.textButtonFont = dark.textButtonFont
@@ -94,17 +94,17 @@ extension SBUMessageTemplateTheme {
         dark: SBUMessageTemplateTheme? = nil
     ) {
         if let light = light {
-            let theme = SendbirdUIMessageTemplate.TemplateTheme()
+            let theme = MessageTemplateRenderer.TemplateTheme()
             theme.textFont = light.textFont
             theme.textColor = light.textColor
             theme.textButtonFont = light.textButtonFont
             theme.textButtonTitleColor = light.textButtonTitleColor
             theme.textButtonBackgroundColor = light.textButtonBackgroundColor
             theme.viewBackgroundColor = light.viewBackgroundColor
-            SendbirdUIMessageTemplate.TemplateTheme.light = theme
+            MessageTemplateRenderer.TemplateTheme.light = theme
         }
         if let dark = dark {
-            let theme = SendbirdUIMessageTemplate.TemplateTheme()
+            let theme = MessageTemplateRenderer.TemplateTheme()
             theme.textFont = dark.textFont
             theme.textColor = dark.textColor
             theme.textButtonFont = dark.textButtonFont
@@ -112,7 +112,7 @@ extension SBUMessageTemplateTheme {
             theme.textButtonBackgroundColor = dark.textButtonBackgroundColor
             theme.viewBackgroundColor = dark.viewBackgroundColor
 
-            SendbirdUIMessageTemplate.TemplateTheme.dark = theme
+            MessageTemplateRenderer.TemplateTheme.dark = theme
         }
     }
     

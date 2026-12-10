@@ -995,7 +995,10 @@ open class SBUGroupChannelViewController: SBUBaseChannelViewController, SBUGroup
         _ viewModel: SBUGroupChannelViewModel,
         didReceiveSuggestedMentions members: [SBUUser]?) {
         let members = members ?? []
-        self.inputComponent?.handlePendingMentionSuggestion(with: members)
+        // super 그룹의 추천은 Chat 콜백 큐에서 온다. 추천 뷰는 main에서 붙인다(main에서 불리면 바로 실행).
+        Thread.executeOnMain { [weak self] in
+            self?.inputComponent?.handlePendingMentionSuggestion(with: members)
+        }
     }
     
     public func groupChannelViewModel(

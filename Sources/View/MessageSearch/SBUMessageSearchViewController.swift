@@ -317,8 +317,12 @@ open class SBUMessageSearchViewController: SBUBaseViewController, SBUMessageSear
         self.errorHandler(error?.description ?? "")
         
         if isBlocker {
-            self.listComponent?.updateEmptyView(type: self.searchResultList.isEmpty ? .error : .none)
-            self.listComponent?.reloadTableView()
+            // 검색 실패는 Chat 콜백 큐에서 온다. 빈 화면과 표 갱신은 main에서 한다.
+            Thread.executeOnMain { [weak self] in
+                guard let self = self else { return }
+                self.listComponent?.updateEmptyView(type: self.searchResultList.isEmpty ? .error : .none)
+                self.listComponent?.reloadTableView()
+            }
         }
     }
     
@@ -332,9 +336,13 @@ open class SBUMessageSearchViewController: SBUBaseViewController, SBUMessageSear
     open func searchViewModel(_ viewModel: SBUMessageSearchViewModel,
                               didChangeSearchResults results: [BaseMessage],
                               needsToReload: Bool) {
-        let emptyType: EmptyViewType = results.isEmpty ? .noSearchResults : .none
-        self.listComponent?.updateEmptyView(type: emptyType)
-        guard needsToReload else { return }
-        self.listComponent?.reloadTableView()
+        // 빈 화면과 표 갱신은 main에서 한다. 이미 main이면 바로 한다.
+        Thread.executeOnMain { [weak self] in
+            guard let self = self else { return }
+            let emptyType: EmptyViewType = results.isEmpty ? .noSearchResults : .none
+            self.listComponent?.updateEmptyView(type: emptyType)
+            guard needsToReload else { return }
+            self.listComponent?.reloadTableView()
+        }
     }
 }

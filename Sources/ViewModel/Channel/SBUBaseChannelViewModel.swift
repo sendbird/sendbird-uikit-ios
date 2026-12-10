@@ -117,8 +117,9 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
     let initPolicy: MessageCollectionInitPolicy = .cacheAndReplaceByApi
     
     // MARK: - Logic properties (Public)
+    // 백그라운드 전송에서 읽는 동안 main에서 채널이 교체될 수 있다.
     /// The current channel object. It's `BaseChannel` type.
-    public internal(set) var channel: BaseChannel?
+    @SBUAtomic public internal(set) var channel: BaseChannel?
     /// The URL of the current channel.
     public internal(set) var channelURL: String?
     /// The starting point of the message list in the `channel`.
@@ -145,7 +146,7 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
 
     /// Custom param set by user.
     public var customizedMessageListParams: MessageListParams?
-    public internal(set) var messageListParams = MessageListParams()
+    @SBUAtomic public internal(set) var messageListParams = MessageListParams()
     
     public var sendFileMessageCompletionHandler: SendbirdChatSDK.FileMessageHandler?
     public var sendUserMessageCompletionHandler: SendbirdChatSDK.UserMessageHandler?
@@ -172,9 +173,17 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
     
     @SBUAtomic var isLoadingNext = false
     @SBUAtomic var isLoadingPrev = false
+    
+    /// 채널 로드 응답을 들어온 순서대로 하나씩 처리한다(`handleChannelLoadResponseInOrder`). 둘 다 `channelLoadResponseLock`으로 지킨다.
+    private let channelLoadResponseLock = NSLock()
+    private var pendingChannelLoadResponses: [(@escaping () -> Void) -> Void] = []
+    private var isHandlingChannelLoadResponse = false
 
     /// Memory cache of newest messages to be used when message has loaded from specific timestamp.
     var messageCache: SBUMessageCache?
+    
+    // 페이지 요청이 오가는 사이 실시간으로 지워진 메시지를 늦은 응답이 다시 넣지 않도록, 다시 불러올 때까지 id를 기억한다.
+    var deletedMessageIds = Set<Int64>()
     
     var isTransformedList: Bool = true
     var isThreadMessageMode: Bool = false
@@ -191,6 +200,7 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
     
     func reset() {
         self.messageCache = nil
+        self.deletedMessageIds.removeAll()
         self.resetMessageListParams()
         self.isScrollToInitialPositionFinish = false
     }
@@ -303,40 +313,45 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
     ///    - parentMessage: The parent message. The default value is `nil` when there's no parent message.
     /// - Since: 1.0.9
     open func sendUserMessage(messageParams: UserMessageCreateParams, parentMessage: BaseMessage? = nil) {
+        // 호출할 때의 채널로 바로 전송하고, 대기 메시지도 같은 채널에 저장한다.
+        let channel = self.channel
+        let channelURL = channel?.channelURL
+        let listParams = self.messageListParams
         Log.info("[Request] Send user message")
-        
-        let preSendMessage = self.channel?.sendUserMessage(params: messageParams) { [weak self] userMessage, error in
+
+        let preSendMessage = channel?.sendUserMessage(params: messageParams) { [weak self] userMessage, error in
             self?.sendUserMessageCompletionHandler?(userMessage, error)
         }
-               
-        if let preSendMessage = preSendMessage,
-           self.messageListParams.belongsTo(preSendMessage) {
+
+        if let preSendMessage = preSendMessage, listParams.belongsTo(preSendMessage) {
             preSendMessage.parentMessage = parentMessage
             self.pendingMessageManager.upsertPendingMessage(
-                channelURL: self.channel?.channelURL,
+                channelURL: channelURL,
                 message: preSendMessage,
                 forMessageThread: self.isThreadMessageMode
             )
         } else {
             Log.info("A filtered user message has been sent.")
         }
-        
-        self.sortAllMessageList(needReload: true)
-        
-        if let channel = self.channel as? GroupChannel {
-            channel.endTyping()
+
+        Thread.executeOnMain { [weak self] in
+            // 화면이 다른 채널로 바뀌면 전송한 채널의 입력 중 상태만 끝낸다.
+            if let self = self, self.channel?.channelURL == channelURL {
+                self.sortAllMessageList(needReload: true)
+            }
+            (channel as? GroupChannel)?.endTyping()
+
+            guard let self = self, self.channel?.channelURL == channelURL else { return }
+            let context = MessageContext(source: .eventMessageSent, sendingStatus: .succeeded)
+            self.baseDelegates.forEach {
+                $0.baseChannelViewModel(
+                    self,
+                    shouldUpdateScrollInMessageList: self.fullMessageList,
+                    forContext: context,
+                    keepsScroll: false
+                )
+            }
         }
-        
-        let context = MessageContext(source: .eventMessageSent, sendingStatus: .succeeded)
-        self.baseDelegates.forEach {
-            $0.baseChannelViewModel(
-                self,
-                shouldUpdateScrollInMessageList: self.fullMessageList,
-                forContext: context,
-                keepsScroll: false
-            )
-        }
-        
     }
     
     /// Sends a file message with file data, file name, mime type.
@@ -413,13 +428,16 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
     ///    - parentMessage: The parent message. The default value is `nil` when there's no parent message.
     /// - Since: 1.0.9
     open func sendFileMessage(messageParams: FileMessageCreateParams, parentMessage: BaseMessage? = nil) {
+        // 호출할 때의 채널로 바로 전송하고, 대기 메시지도 같은 채널에 저장한다.
         guard let channel = self.channel else { return }
-        
+        let channelURL = channel.channelURL
+        let listParams = self.messageListParams
+
         Log.info("[Request] Send file message")
-        
+
         // for voice message
         let fileName = messageParams.fileName ?? ""
-        
+
         if SBUUtils.getFileType(by: messageParams.mimeType ?? "") == .voice {
             let extensiontype = URL(fileURLWithPath: fileName).pathExtension
             if extensiontype.count > 0 {
@@ -428,9 +446,8 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
                 messageParams.fileName = "\(SBUStringSet.VoiceMessage.fileName)"
             }
         }
-        
-        var preSendMessage: FileMessage?
-        preSendMessage = channel.sendFileMessage(
+
+        let preSendMessage = channel.sendFileMessage(
             params: messageParams,
             progressHandler: { requestId, _, totalBytesSent, totalBytesExpectedToSend in
                 //// If need reload cell for progress, call reload action in here.
@@ -445,7 +462,7 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
                 self?.sendFileMessageCompletionHandler?(fileMessage, error)
             }
         )
-        
+
         if let preSendMessage = preSendMessage {
             switch SBUUtils.getFileType(by: preSendMessage) {
             case .image:
@@ -458,22 +475,22 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
                 let extensiontype = URL(fileURLWithPath: fileName).pathExtension
                 let voiceFileName = "\(SBUStringSet.VoiceMessage.fileName).\(extensiontype)"
                 let tempFileName = "\(fileName).\(extensiontype)"
-                
+
                 SBUCacheManager.File.preSave(fileMessage: preSendMessage, fileName: voiceFileName)
                 SBUCacheManager.File.removeVoiceTemp(fileName: tempFileName)
             default:
                 SBUCacheManager.File.preSave(fileMessage: preSendMessage, fileName: messageParams.fileName)
             }
         }
-        
-        if let preSendMessage = preSendMessage, self.messageListParams.belongsTo(preSendMessage) {
+
+        if let preSendMessage = preSendMessage, listParams.belongsTo(preSendMessage) {
             preSendMessage.parentMessage = parentMessage
             self.pendingMessageManager.upsertPendingMessage(
-                channelURL: self.channel?.channelURL,
+                channelURL: channelURL,
                 message: preSendMessage,
                 forMessageThread: self.isThreadMessageMode
             )
-            
+
             self.pendingMessageManager.addFileInfo(
                 requestId: preSendMessage.requestId,
                 params: messageParams,
@@ -482,17 +499,22 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
         } else {
             Log.info("A filtered file message has been sent.")
         }
+
+        Thread.executeOnMain { [weak self] in
+            // 채널이 바뀌면 이전 전송으로 현재 목록과 스크롤을 갱신하지 않는다.
+            guard let self = self, self.channel?.channelURL == channelURL else { return }
+            self.sortAllMessageList(needReload: true)
+            guard self.channel?.channelURL == channelURL else { return }
         
-        self.sortAllMessageList(needReload: true)
-        
-        let context = MessageContext(source: .eventMessageSent, sendingStatus: .succeeded)
-        self.baseDelegates.forEach {
-            $0.baseChannelViewModel(
-                self,
-                shouldUpdateScrollInMessageList: self.fullMessageList,
-                forContext: context,
-                keepsScroll: false
-            )
+            let context = MessageContext(source: .eventMessageSent, sendingStatus: .succeeded)
+            self.baseDelegates.forEach {
+                $0.baseChannelViewModel(
+                    self,
+                    shouldUpdateScrollInMessageList: self.fullMessageList,
+                    forContext: context,
+                    keepsScroll: false
+                )
+            }
         }
     }
     
@@ -764,13 +786,14 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
         if needMarkAsRead,
            let channel = self.channel as? GroupChannel,
            !self.isThreadMessageMode,
-            SendbirdChat.getConnectState() == .open {
+           self.isChatConnectionOpen {
             
             if SendbirdUI.config.groupChannel.channel.isMarkAsUnreadEnabled {
                 sortAllMessageListBlock()
             } else {
                 channel.markAsRead { _ in
-                    sortAllMessageListBlock()
+                    // 읽음 처리 결과는 Chat 콜백 큐에서 온다. 정렬은 main이 같은 목록에서 index로 지우는 것과 겹치지 않게 main에서 한다.
+                    Thread.executeOnMain { sortAllMessageListBlock() }
                 }
             }
         } else {
@@ -882,6 +905,11 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
         self.sortAllMessageList(needReload: needReload)
     }
     
+    /// Chat 연결이 열려 있는지. 읽음 처리 분기를 테스트에서 열 수 있게 따로 둔다.
+    var isChatConnectionOpen: Bool {
+        SendbirdChat.getConnectState() == .open
+    }
+    
     /// This function sorts the all message list. (Included `presendMessages`, `messageList` and `resendableMessages`.)
     /// - Parameter needReload: If set to `true`, the tableview will be call reloadData and, scroll to last seen index.
     /// - Since: 1.2.5
@@ -977,27 +1005,29 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
     
     // MARK: - MessageListParams
     private func resetMessageListParams() {
-        self.messageListParams = self.customizedMessageListParams?.copy() as? MessageListParams
+        let listParams = self.customizedMessageListParams?.copy() as? MessageListParams
             ?? MessageListParams()
         
-        if self.messageListParams.previousResultSize <= 0 {
-            self.messageListParams.previousResultSize = self.defaultFetchLimit
+        if listParams.previousResultSize <= 0 {
+            listParams.previousResultSize = self.defaultFetchLimit
         }
-        if self.messageListParams.nextResultSize <= 0 {
-            self.messageListParams.nextResultSize = self.defaultFetchLimit
+        if listParams.nextResultSize <= 0 {
+            listParams.nextResultSize = self.defaultFetchLimit
         }
         
-        self.messageListParams.reverse = true
-        self.messageListParams.includeReactions = SBUEmojiManager.isReactionEnabled(channel: channel)
+        listParams.reverse = true
+        listParams.includeReactions = SBUEmojiManager.isReactionEnabled(channel: channel)
         
-        self.messageListParams.includeThreadInfo = SBUGlobals.reply.includesThreadInfo
-        self.messageListParams.includeParentMessageInfo = SBUGlobals.reply.includesParentMessageInfo
+        listParams.includeThreadInfo = SBUGlobals.reply.includesThreadInfo
+        listParams.includeParentMessageInfo = SBUGlobals.reply.includesParentMessageInfo
         
         if SendbirdUI.config.groupChannel.channel.replyType.filterValue == .none {
-            self.messageListParams.replyType = SendbirdUI.config.groupChannel.channel.replyType.filterValue
+            listParams.replyType = SendbirdUI.config.groupChannel.channel.replyType.filterValue
         }
         
-        self.messageListParams.includeMetaArray = true
+        listParams.includeMetaArray = true
+        // 백그라운드 전송이 설정 중인 값을 읽지 않게 초기화를 끝낸 뒤 교체한다.
+        self.messageListParams = listParams
     }
     
     // MARK: - Reactions
@@ -1070,13 +1100,42 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
         _ work: @escaping () -> Bool,
         notifyError: @escaping () -> Void
     ) {
-        guard !Thread.isMainThread else {
-            if work() { notifyError() }
+        Thread.executeOnMainThenNotifyOnCallbackQueue(work, notify: notifyError)
+    }
+    
+    /// 채널 로드 응답 하나의 처리(`handle`)를 앞 응답의 처리가 다 끝난 뒤에 시작한다.
+    /// Chat 콜백 큐를 바꾼 앱에서는 응답 하나의 처리가 main(channel 대입), 콜백 큐(completion), main(첫 목록 시작)을 오간다.
+    /// develop은 한 콜백 안에서 끝내 겹친 로드도 응답 순서대로 처리됐다. 앞 응답의 completion과 첫 목록 시작이 뒤 응답의 channel을 보지 않게 한다.
+    /// `handle`은 처리가 끝나면 받은 `done`을 모든 경로에서 한 번 부른다. 기본 콜백 큐(main)에서는 지금처럼 바로 실행된다.
+    func handleChannelLoadResponseInOrder(_ handle: @escaping (_ done: @escaping () -> Void) -> Void) {
+        channelLoadResponseLock.lock()
+        guard !isHandlingChannelLoadResponse else {
+            pendingChannelLoadResponses.append(handle)
+            channelLoadResponseLock.unlock()
             return
         }
-        DispatchQueue.main.async {
-            guard work() else { return }
-            SendbirdChat.performCompletionHandlerDelegateQueue(notifyError)
+        isHandlingChannelLoadResponse = true
+        channelLoadResponseLock.unlock()
+        handle(makeChannelLoadResponseDone())
+    }
+    
+    private func makeChannelLoadResponseDone() -> () -> Void {
+        return { [weak self] in self?.finishChannelLoadResponse() }
+    }
+    
+    private func finishChannelLoadResponse() {
+        channelLoadResponseLock.lock()
+        guard !pendingChannelLoadResponses.isEmpty else {
+            isHandlingChannelLoadResponse = false
+            channelLoadResponseLock.unlock()
+            return
+        }
+        let next = pendingChannelLoadResponses.removeFirst()
+        channelLoadResponseLock.unlock()
+        // 기다리던 응답은 develop처럼 Chat 콜백 큐에서 처리를 시작한다.
+        let done = makeChannelLoadResponseDone()
+        SendbirdChat.performCompletionHandlerDelegateQueue {
+            next(done)
         }
     }
     
@@ -1098,6 +1157,19 @@ open class SBUBaseChannelViewModel: SBUBaseViewModel {
             messageListParam: self.messageListParams
         )
         self.messageCache?.loadInitial()
+    }
+    
+    /// 페이지 응답에서, 요청 사이에 실시간으로 지워진 메시지와 목록에 이미 더 새 수정본이 있는 메시지를 뺀다.
+    func discardingStaleMessages(_ messages: [BaseMessage]) -> [BaseMessage] {
+        var listUpdatedAt: [Int64: Int64] = [:]
+        for message in self.messageList where message.messageId > 0 {
+            listUpdatedAt[message.messageId] = message.updatedAt
+        }
+        return messages.filter { message in
+            if self.deletedMessageIds.contains(message.messageId) { return false }
+            if let updatedAt = listUpdatedAt[message.messageId], updatedAt > message.updatedAt { return false }
+            return true
+        }
     }
     
     func flushCache(with messages: [BaseMessage]) -> [BaseMessage] {
@@ -1125,7 +1197,11 @@ extension SBUBaseChannelViewModel {
             }
         }
         
-        self.refreshChannel()
+        // 재연결 알림은 Chat 콜백 큐에서 온다. 새로 고칠 channel은 main이 대입하므로 새로 고침은 main에서 시작한다.
+        // 공개 `refreshChannel()`은 부른 스레드에서 그대로 돈다. main에서 불리면 지금처럼 바로 실행된다.
+        Thread.executeOnMain { [weak self] in
+            self?.refreshChannel()
+        }
     }
 }
 
