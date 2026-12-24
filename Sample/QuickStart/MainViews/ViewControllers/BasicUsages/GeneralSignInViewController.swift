@@ -257,3 +257,35 @@ extension UIViewController {
         present(alert, animated: true)
     }
 }
+
+/// The scroll view of the sign-in screens. Keeps the text field that is being edited above the keyboard.
+final class SignInScrollView: UIScrollView {
+    override func awakeFromNib() {
+        super.awakeFromNib()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(keyboardWillChangeFrame(_:)),
+            name: UIResponder.keyboardWillChangeFrameNotification,
+            object: nil
+        )
+    }
+
+    @objc private func keyboardWillChangeFrame(_ notification: Notification) {
+        guard let window = window,
+              let keyboardFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+
+        let keyboardTop = window.convert(keyboardFrame, from: window.screen.coordinateSpace).minY
+        let coveredHeight = max(0, convert(bounds, to: window).maxY - keyboardTop)
+        contentInset.bottom = coveredHeight
+        verticalScrollIndicatorInsets.bottom = coveredHeight
+
+        if coveredHeight > 0, let textField = firstResponder(in: self) {
+            scrollRectToVisible(textField.convert(textField.bounds, to: self), animated: true)
+        }
+    }
+
+    private func firstResponder(in view: UIView) -> UIView? {
+        if view.isFirstResponder { return view }
+        return view.subviews.lazy.compactMap { self.firstResponder(in: $0) }.first
+    }
+}
