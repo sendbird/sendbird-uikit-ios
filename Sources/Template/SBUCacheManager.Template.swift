@@ -180,7 +180,7 @@ extension SBUTemplateCacheType {
 extension SBUCacheManager {
     struct DiskCacheForTemplate {
         // MARK: - Properties
-        let fileManager = FileManager.default
+        let fileManager: FileManager
         let cacheType: String
         let diskQueue = DispatchQueue(label: "\(SBUConstant.bundleIdentifier).queue.diskcache.template")
         /// 초기화 전에 접수된 쓰기가 초기화 뒤 새 폴더에 쓰지 않게 막는다.
@@ -189,36 +189,18 @@ extension SBUCacheManager {
         let lastTokenKey = "sbu_template_list_updated_at"
         
         // MARK: - Initializers
-        init(cacheType: String) {
+        /// 폴더를 만들지 않는다. 처음 접근이 connect 흐름의 main에서 일어나므로, 만들 때 FileManager를 부르면
+        /// 디스크가 느릴 때 main이 막힌다(CLNP-9169). 폴더는 쓰기(`SBUDiskCacheResetGate.writeFile`)가 디스크 큐에서 만든다.
+        init(cacheType: String, fileManager: FileManager = .default) {
             self.cacheType = cacheType
+            self.fileManager = fileManager
             
-            do {
-                try self.createDirectoryIfNeeded()
-            } catch {
-                Log.error(error.localizedDescription)
-            }
-            
-            // 이전 실행이 지우지 못한 옮긴 폴더와 임시 파일을 지운다.
-            let cachePath = self.cachePathURL()
-            let cacheType = self.cacheType
-            let fileManager = self.fileManager
+            // 이전 실행이 지우지 못한 옮긴 폴더와 임시 파일을 지운다. 경로 계산도 FileManager를 부르므로 디스크 큐에서 한다.
+            let cache = self
             self.diskQueue.async {
-                fileManager.sbu_removeDetachedCacheDirectories(nextTo: cachePath, cacheType: cacheType)
+                let cachePath = cache.cachePathURL()
+                cache.fileManager.sbu_removeDetachedCacheDirectories(nextTo: cachePath, cacheType: cache.cacheType)
             }
-        }
-        
-        func createDirectoryIfNeeded() throws {
-            let cachePath = self.cachePathURL().path
-            
-            if self.fileManager.fileExists(atPath: cachePath) {
-                return
-            }
-            
-            try self.fileManager.createDirectory(
-                atPath: cachePath,
-                withIntermediateDirectories: true,
-                attributes: nil
-            )
         }
         
         func cacheExists(key: String) -> Bool {
@@ -392,7 +374,7 @@ extension SBUCacheManager {
         }
         
         func cachePathURL() -> URL {
-            guard let cacheDirectoryURL = try? FileManager.default.url(
+            guard let cacheDirectoryURL = try? self.fileManager.url(
                 for: .cachesDirectory,
                 in: .userDomainMask,
                 appropriateFor: nil,

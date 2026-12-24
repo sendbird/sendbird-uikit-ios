@@ -25,8 +25,8 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "SendbirdUIKit",
-            url: "https://github.com/sendbird/sendbird-uikit-ios/releases/download/3.37.0/SendbirdUIKit.xcframework.zip", // SendbirdUIKit_URL
-            checksum: "a1b7c8e4273c7a2404271cc180f2e276dd57a1f834e4b9d6715c331e5b2ec8a2" // SendbirdUIKit_CHECKSUM
+            url: "https://github.com/sendbird/sendbird-uikit-ios/releases/download/3.37.1/SendbirdUIKit.xcframework.zip", // SendbirdUIKit_URL
+            checksum: "68d034f9203891ac81736406475f39be49a89f4b62b25bbaed4b3a4aefcf8fdb" // SendbirdUIKit_CHECKSUM
         ),
         .target(
             name: "SendbirdUIKitTarget",

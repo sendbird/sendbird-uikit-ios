@@ -106,7 +106,7 @@ extension SBUCacheManager {
 extension SBUCacheManager {
     struct DiskCacheForConfig {
         // MARK: - Properties
-        let fileManager = FileManager.default
+        let fileManager: FileManager
         let cacheType: String
         let diskQueue = DispatchQueue(label: "\(SBUConstant.bundleIdentifier).queue.diskcache.config")
         
@@ -114,14 +114,11 @@ extension SBUCacheManager {
         let configKey = "sbu_config_config"
         
         // MARK: - Initializers
-        init(cacheType: String) {
+        /// 폴더를 만들지 않는다. 처음 접근이 connect 흐름의 main에서 일어나므로, 만들 때 FileManager를 부르면
+        /// 디스크가 느릴 때 main이 막힌다(CLNP-9169). 폴더는 쓰기(`write`, `writeLastUpdatedAt`)가 디스크 큐에서 만든다.
+        init(cacheType: String, fileManager: FileManager = .default) {
             self.cacheType = cacheType
-            
-            do {
-                try self.createDirectoryIfNeeded()
-            } catch {
-                Log.error(error.localizedDescription)
-            }
+            self.fileManager = fileManager
         }
         
         func createDirectoryIfNeeded() throws {
@@ -178,11 +175,12 @@ extension SBUCacheManager {
             }
         }
         
-        /// Non-blocking read: file read + `SBUConfig` decode run on `diskQueue`.
+        /// Non-blocking read: path lookup, file read + `SBUConfig` decode run on `diskQueue`.
         /// `completionHandler` is called on `diskQueue`.
         func getConfig(completionHandler: @escaping (SBUConfig?) -> Void) {
-            let filePath = URL(fileURLWithPath: self.pathForKey(configKey))
             self.diskQueue.async {
+                // 경로 계산도 FileManager를 부르므로 디스크 큐에서 한다.
+                let filePath = URL(fileURLWithPath: self.pathForKey(self.configKey))
                 guard self.cacheExists(key: self.configKey) else {
                     completionHandler(nil)
                     return
@@ -272,7 +270,7 @@ extension SBUCacheManager {
         }
         
         func cachePathURL() -> URL {
-            guard let cacheDirectoryURL = try? FileManager.default.url(
+            guard let cacheDirectoryURL = try? self.fileManager.url(
                 for: .cachesDirectory,
                 in: .userDomainMask,
                 appropriateFor: nil,
