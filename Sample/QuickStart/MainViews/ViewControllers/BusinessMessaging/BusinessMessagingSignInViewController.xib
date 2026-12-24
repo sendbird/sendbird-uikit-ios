@@ -11,6 +11,7 @@
     <objects>
         <placeholder placeholderIdentifier="IBFilesOwner" id="-1" userLabel="File's Owner" customClass="BusinessMessagingSignInViewController" customModule="QuickStart" customModuleProvider="target">
             <connections>
+                <outlet property="accessTokenTextField" destination="Tk2-01-Acc" id="Tk2-00-Out"/>
                 <outlet property="applicationIdTextField" destination="mU4-RS-zHu" id="fH5-yG-bab"/>
                 <outlet property="feedOnlySwitch" destination="3tg-AB-Bgm" id="NhP-nB-1mf"/>
                 <outlet property="loadingIndicator" destination="ejf-ty-UHR" id="BcV-QW-siZ"/>
@@ -111,6 +112,28 @@
                             <color key="backgroundColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                             <constraints>
                                 <constraint firstAttribute="height" constant="16" id="s7Z-5o-bSA"/>
+                            </constraints>
+                        </view>
+                        <textField opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="center" placeholder="Access token" textAlignment="natural" minimumFontSize="17" translatesAutoresizingMaskIntoConstraints="NO" id="Tk2-01-Acc">
+                            <rect key="frame" x="0.0" y="206" width="345" height="56"/>
+                            <color key="backgroundColor" name="signInTextFieldBackground"/>
+                            <color key="tintColor" red="0.46666666670000001" green="0.33725490200000002" blue="0.85098039219999999" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                            <constraints>
+                                <constraint firstAttribute="height" constant="56" id="Tk2-02-Acc"/>
+                            </constraints>
+                            <fontDescription key="fontDescription" type="system" pointSize="16"/>
+                            <textInputTraits key="textInputTraits" autocorrectionType="no" spellCheckingType="no" secureTextEntry="YES" textContentType="one-time-code"/>
+                            <userDefinedRuntimeAttributes>
+                                <userDefinedRuntimeAttribute type="color" keyPath="placeholderLabel.textColor">
+                                    <color key="value" name="signInTextFieldPlaceholder"/>
+                                </userDefinedRuntimeAttribute>
+                            </userDefinedRuntimeAttributes>
+                        </textField>
+                        <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="Tk2-03-Acc" userLabel="Margin View">
+                            <rect key="frame" x="0.0" y="262" width="345" height="16"/>
+                            <color key="backgroundColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                            <constraints>
+                                <constraint firstAttribute="height" constant="16" id="Tk2-04-Acc"/>
                             </constraints>
                         </view>
                         <textField opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="center" placeholder="Nickname" textAlignment="natural" minimumFontSize="17" translatesAutoresizingMaskIntoConstraints="NO" id="VVJ-tz-a9N">

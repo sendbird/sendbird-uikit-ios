@@ -12,6 +12,7 @@ import SendbirdChatSDK
 final class BusinessMessagingSignInViewController: UIViewController {
     @IBOutlet weak var applicationIdTextField: UITextField!
     @IBOutlet weak var userIdTextField: UITextField!
+    @IBOutlet weak var accessTokenTextField: UITextField!
     @IBOutlet weak var nicknameTextField: UITextField!
     @IBOutlet weak var signInButton: UIButton!
     @IBOutlet weak var feedOnlySwitch: UISwitch!
@@ -53,7 +54,7 @@ final class BusinessMessagingSignInViewController: UIViewController {
         self.view.addGestureRecognizer(tap)
 
         signInButton.layer.cornerRadius = ViewController.CornerRadius.small.rawValue
-        [applicationIdTextField, userIdTextField, nicknameTextField, regionTextField].forEach {
+        [applicationIdTextField, userIdTextField, accessTokenTextField, nicknameTextField, regionTextField].forEach {
             guard let textField = $0 else { return }
             let paddingView = UIView(frame: CGRect(
                 x: 0,
@@ -134,6 +135,11 @@ final class BusinessMessagingSignInViewController: UIViewController {
             nickname: nickname
         )
 
+        // The sample passes the access token to the SDK and does not store it. In production, get the token from
+        // your own server, which issues it with the Platform API. Never put a Platform API token in the app.
+        let token = (accessTokenTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        SBUGlobals.accessToken = token.isEmpty ? nil : token
+
         #if INSPECTION
         SBUGlobals.apiHost = self.region.apiHost(appId: appId)
         SBUGlobals.wsHost = self.region.wsHost(appId: appId)
@@ -156,16 +162,19 @@ final class BusinessMessagingSignInViewController: UIViewController {
                         self.view.isUserInteractionEnabled = true
                         
                         if let user = user {
+                            self.accessTokenTextField.text = nil
                             self.saveSignInfo(
                                 appId: appId,
                                 userId: userId,
                                 nickname: nickname
                             )
-                            UserDefaults.saveSignedSampleApp(type: .businessMessagingSample)
+                            UserDefaults.updateSignedSampleApp(type: .businessMessagingSample)
                             UserDefaults.saveAuthType(type: .authFeed)
                             print("SendbirdUIKit.authenticate: \(user)")
 
                             self.openViewController(authType: .authFeed)
+                        } else {
+                            self.showErrorAlert(title: "Sign-in failed", error: error)
                         }
                     }
                 } else {
@@ -176,17 +185,20 @@ final class BusinessMessagingSignInViewController: UIViewController {
                         self.view.isUserInteractionEnabled = true
                         
                         if let user = user {
+                            self.accessTokenTextField.text = nil
                             self.saveSignInfo(
                                 appId: appId,
                                 userId: userId,
                                 nickname: nickname
                             )
 
-                            UserDefaults.saveSignedSampleApp(type: .businessMessagingSample)
+                            UserDefaults.updateSignedSampleApp(type: .businessMessagingSample)
                             UserDefaults.saveAuthType(type: .websocket)
                             print("SendbirdUIKit.connect: \(user)")
 
                             self.openViewController(authType: .websocket)
+                        } else {
+                            self.showErrorAlert(title: "Sign-in failed", error: error)
                         }
                     }
                 }

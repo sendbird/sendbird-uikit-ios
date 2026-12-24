@@ -78,8 +78,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
         SendbirdChat.markPushNotificationAsClicked(remoteNotificationPayload: userInfo)
         #endif
 
+        // A user who signed in with an access token isn't stored, but is still connected while the app runs.
         let signedInApp = UserDefaults.loadSignedInSampleApp()
-        if signedInApp != .none {
+        if signedInApp != .none || SendbirdChat.getCurrentUser() != nil {
             self.pendingNotificationPayload = payload
             
             guard let channel: NSDictionary = payload["channel"] as? NSDictionary, let channelURL: String = channel["channel_url"] as? String else { return }
@@ -146,7 +147,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
     }
     
     func uikitConfigs() {
-//        SBUGlobals.accessToken = ""
+        SampleUsers.useInUserSelection()
         SendbirdUI.config.common.isUsingDefaultUserProfileEnabled = true
         
         // Reply

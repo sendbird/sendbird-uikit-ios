@@ -11,6 +11,7 @@
     <objects>
         <placeholder placeholderIdentifier="IBFilesOwner" id="-1" userLabel="File's Owner" customClass="AIChatBotSignInViewController" customModule="QuickStart" customModuleProvider="target">
             <connections>
+                <outlet property="accessTokenTextField" destination="Tk1-01-Acc" id="Tk1-00-Out"/>
                 <outlet property="applicationIdTextField" destination="pg0-v7-RiD" id="RHt-nK-CsI"/>
                 <outlet property="botIdTextField" destination="cRI-Sv-OEL" id="32V-kD-PtU"/>
                 <outlet property="loadingIndicator" destination="EVT-fE-e3A" id="NPP-DN-b8c"/>
@@ -106,6 +107,22 @@
                             <rect key="frame" x="0.0" y="305" width="345" height="16"/>
                             <constraints>
                                 <constraint firstAttribute="height" constant="16" id="p2t-jc-2Cf"/>
+                            </constraints>
+                        </view>
+                        <textField opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="center" placeholder="Access token" textAlignment="natural" minimumFontSize="17" translatesAutoresizingMaskIntoConstraints="NO" id="Tk1-01-Acc">
+                            <rect key="frame" x="0.0" y="249" width="345" height="56"/>
+                            <color key="backgroundColor" red="0.94117647059999998" green="0.94117647059999998" blue="0.94117647059999998" alpha="1" colorSpace="calibratedRGB"/>
+                            <color key="tintColor" red="0.46666666670000001" green="0.33725490200000002" blue="0.85098039219999999" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                            <constraints>
+                                <constraint firstAttribute="height" constant="56" id="Tk1-02-Acc"/>
+                            </constraints>
+                            <fontDescription key="fontDescription" type="system" pointSize="16"/>
+                            <textInputTraits key="textInputTraits" autocorrectionType="no" spellCheckingType="no" secureTextEntry="YES" textContentType="one-time-code"/>
+                        </textField>
+                        <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="Tk1-03-Acc">
+                            <rect key="frame" x="0.0" y="305" width="345" height="16"/>
+                            <constraints>
+                                <constraint firstAttribute="height" constant="16" id="Tk1-04-Acc"/>
                             </constraints>
                         </view>
                         <textField opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="center" placeholder="Nickname" textAlignment="natural" minimumFontSize="17" translatesAutoresizingMaskIntoConstraints="NO" id="dNX-0R-0Oi">

@@ -12,6 +12,7 @@ import SendbirdChatSDK
 final class GeneralSignInViewController: UIViewController {
     @IBOutlet weak var applicationIdTextField: UITextField!
     @IBOutlet weak var userIdTextField: UITextField!
+    @IBOutlet weak var accessTokenTextField: UITextField!
     @IBOutlet weak var nicknameTextField: UITextField!
     @IBOutlet weak var signInButton: UIButton!
     @IBOutlet weak var loadingIndicator: UIActivityIndicatorView!
@@ -66,7 +67,7 @@ final class GeneralSignInViewController: UIViewController {
         }
         
         signInButton.layer.cornerRadius = ViewController.CornerRadius.small.rawValue
-        [applicationIdTextField, userIdTextField, nicknameTextField, regionTextField].forEach {
+        [applicationIdTextField, userIdTextField, accessTokenTextField, nicknameTextField, regionTextField].forEach {
             guard let textField = $0 else { return }
             let paddingView = UIView(frame: CGRect(
                 x: 0,
@@ -145,6 +146,11 @@ final class GeneralSignInViewController: UIViewController {
             nickname: nickname
         )
         
+        // The sample passes the access token to the SDK and does not store it. In production, get the token from
+        // your own server, which issues it with the Platform API. Never put a Platform API token in the app.
+        let token = (accessTokenTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        SBUGlobals.accessToken = token.isEmpty ? nil : token
+        
         #if INSPECTION || REGION_SELECTION
         let region = UserDefaults.loadRegion(type: self.sampleAppType)
         SBUGlobals.apiHost = region.apiHost(appId: appId)
@@ -167,16 +173,19 @@ final class GeneralSignInViewController: UIViewController {
                 self.view.isUserInteractionEnabled = true
                 
                 if let user = user {
+                    self.accessTokenTextField.text = nil
                     self.saveSignInfo(
                         appId: appId,
                         userId: userId,
                         nickname: nickname
                     )
-                    UserDefaults.saveSignedSampleApp(type: self.sampleAppType)
+                    UserDefaults.updateSignedSampleApp(type: self.sampleAppType)
                     SBUGlobals.currentUser = SBUUser(user: user)
                     print("SendbirdUIKit.connect: \(user)")
 
                     self.openViewController()
+                } else {
+                    self.showErrorAlert(title: "Sign-in failed", error: error)
                 }
             }
         })
@@ -234,5 +243,17 @@ extension GeneralSignInViewController: UITextFieldDelegate {
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         textField.resignFirstResponder()
         return true
+    }
+}
+
+extension UIViewController {
+    func showErrorAlert(title: String, error: SBError?) {
+        let alert = UIAlertController(
+            title: title,
+            message: error.map { "\($0.localizedDescription) (\($0.code))" },
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
     }
 }

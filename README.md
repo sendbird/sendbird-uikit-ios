@@ -107,20 +107,25 @@ Our sample app has all the core features of Sendbird UIKit for iOS. Download the
 
 #### Use your own test application
 
-If you use the sample App ID shown in [Initialize with APP_ID](#initialize-with-app_id), skip this section. To use your own application, create or select a test application in the [Sendbird Dashboard](https://dashboard.sendbird.com) and enter its App ID on the [UIKit sample](https://github.com/sendbird/sendbird-uikit-ios/tree/main/Sample) sign-in screen.
+If you use the sample App ID shown in [Initialize with APP_ID](#initialize-with-app_id), skip this section: leave **Access token** empty, and sign in as `sample-alice` on one simulator and as `sample-bob` on another. Everyone who tries the sample shares this application, so use test data only.
 
-Guest login and SDK user list queries are **off by default for new applications**. Enable only what you need for the sample, and only in a **test application**. Never enable these settings in production for a sample.
+To use your own application, create or select a test application in the [Sendbird Dashboard](https://dashboard.sendbird.com) and enter its App ID on the [UIKit sample](https://github.com/sendbird/sendbird-uikit-ios/tree/main/Sample) sign-in screen.
 
-| Feature | Default | When to enable it |
-| --- | --- | --- |
-| Guest login | Deny login | Select **Read & Write** to sign in with just a user ID and create new users automatically. |
-| SDK user list queries | Off | Turn on **Allow retrieving user list** if the sample lists users when creating a channel or inviting members. |
+You don't need to change any security setting. Keep **Access token permission** on **Deny login** and **Allow retrieving user list** off, which are the defaults for new applications. The sample signs in with an access token and offers only its own two test users as chat partners.
 
-For guest login, use a new user ID or one that has never been issued an access or session token. Users who have been issued a token still need one to sign in.
+##### 1. Create two test users
 
-##### Option 1. Use the Sendbird CLI
+Create `sample-alice` and `sample-bob` with an access token each, in one of these ways. An access token works like a password: keep it out of your code, Git, and chats.
 
-Use a verified Sendbird account and [Sendbird CLI](https://tools.docs.sendbird.com/readme/quickstart) 0.7.0 or later. CLI 0.7.0 requires Node.js 22.23.4+ (22.x) or 24.22.1+ (24.x).
+**Sendbird Dashboard** — Select your application in the [Sendbird Dashboard](https://dashboard.sendbird.com), go to **Users**, and click **Create user+**. Enter the user ID and a nickname, select **Issue access token**, and click **Create**. Copy the access token of each user.
+
+**Claude Code or Codex** — With the [Sendbird Client Plugin](#build-with-claude-code-or-codex) and the Sendbird CLI plugin installed, ask:
+
+```text
+In test app `YOUR_APP_ID`, create `sample-alice` and `sample-bob`. For existing users, ask before issuing new tokens. Save each access token to a separate private file outside this repository and tell me the paths. Keep tokens out of chat and Git. Leave the code and app settings unchanged.
+```
+
+**Sendbird CLI** — Use a verified Sendbird account and [Sendbird CLI](https://tools.docs.sendbird.com/readme/quickstart) 0.7.0 or later. CLI 0.7.0 requires Node.js 22.23.4+ (22.x) or 24.22.1+ (24.x).
 
 ```sh
 npm install -g @sendbird/cli@latest
@@ -129,33 +134,30 @@ sendbird org list
 sendbird app list
 ```
 
-Replace `YOUR_ORG_ID` and `YOUR_APP_ID` below with your organization ID and the same test App ID you used in the sample. Check both IDs before running any command. If an AI assistant is helping, it should explain which settings it needs to change and ask for your approval first.
-
-Run only the commands you need. To preview a change, replace `--yes` with `--dry-run`.
+Replace `YOUR_ORG_ID` and `YOUR_APP_ID` with the IDs from the lists, and run both commands. Each one saves the new user, including the access token, to a new private file.
 
 ```sh
-# Allow sign-in without a token.
-sendbird app auth-policy set --org-id YOUR_ORG_ID --app-id YOUR_APP_ID --guest-user-policy 0 --yes
-
-# Allow the Chat SDK to retrieve the user list.
-sendbird app sdk-acl set --org-id YOUR_ORG_ID --app-id YOUR_APP_ID --allow-user-list-from-sdk true --yes
+sendbird chat user create --org-id YOUR_ORG_ID --app-id YOUR_APP_ID --user-id sample-alice --nickname sample-alice --issue-access-token true --secret-output ~/sample-alice.json --yes
+sendbird chat user create --org-id YOUR_ORG_ID --app-id YOUR_APP_ID --user-id sample-bob --nickname sample-bob --issue-access-token true --secret-output ~/sample-bob.json --yes
 ```
 
-##### Option 2. Use the Sendbird Dashboard
+The token is the `access_token` value in each file. Delete the files when you finish testing.
 
-Select the same test application in the [Sendbird Dashboard](https://dashboard.sendbird.com) and go to **Settings > Application > Security**.
+##### 2. Sign in
 
-- For guest login, select **Read & Write** under **Access token permission** and click **Save**.
-- For SDK user list queries, turn on **Allow retrieving user list** under **Access control list** and click **Save**.
+Sign in as `sample-alice` with its token on one simulator or device, and as `sample-bob` with its token on another. To start a channel, pick the other user. The sample doesn't store the token, so enter it again after you restart the app.
 
-##### After testing
+To use other user IDs, change them in [`SampleUsers.swift`](Sample/QuickStart/Extension/SampleUsers.swift).
 
-Restore the settings you changed. To return to the defaults, select **Deny login** and turn off **Allow retrieving user list**, saving each section separately. Or run the corresponding commands for the same test application.
+##### In production
 
-```sh
-sendbird app auth-policy set --org-id YOUR_ORG_ID --app-id YOUR_APP_ID --guest-user-policy 2 --yes
-sendbird app sdk-acl set --org-id YOUR_ORG_ID --app-id YOUR_APP_ID --allow-user-list-from-sdk false --yes
-```
+Your app gets the access token from your own server. The server checks who the user is and issues the token with the [Platform API](https://sendbird.com/docs/chat/platform-api/v3/user/creating-users/create-a-user). Never put a Platform API token in the app. Get the users that a user can chat with from your server, too.
+
+##### If something doesn't work
+
+- **Sign-in fails**: Check that the access token belongs to that user ID and that both are from the application whose App ID you use. A user ID without a token can't sign in while **Access token permission** is **Deny login**.
+- **The CLI can't save the token**: `--secret-output` writes only to a new file. Use a path that doesn't exist yet.
+- **Creating a channel fails**: Create both test users first. The sample shows their IDs even if they aren't in your application yet.
 
 ### Create a project
 
