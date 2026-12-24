@@ -13,6 +13,7 @@ class AIChatBotSignInViewController: UIViewController {
     @IBOutlet weak var applicationIdTextField: UITextField!
     @IBOutlet weak var botIdTextField: UITextField!
     @IBOutlet weak var userIdTextField: UITextField!
+    @IBOutlet weak var accessTokenTextField: UITextField!
     @IBOutlet weak var nicknameTextField: UITextField!
     @IBOutlet weak var signInButton: UIButton!
     @IBOutlet weak var loadingIndicator: UIActivityIndicatorView!
@@ -50,7 +51,7 @@ class AIChatBotSignInViewController: UIViewController {
 
         loadingIndicator.isHidden = true
         signInButton.layer.cornerRadius = ViewController.CornerRadius.small.rawValue
-        [applicationIdTextField, botIdTextField, userIdTextField, nicknameTextField, regionTextField].forEach {
+        [applicationIdTextField, botIdTextField, userIdTextField, accessTokenTextField, nicknameTextField, regionTextField].forEach {
             guard let textField = $0 else { return }
             let paddingView = UIView(frame: CGRect(
                 x: 0,
@@ -139,6 +140,11 @@ class AIChatBotSignInViewController: UIViewController {
             nickname: nickname
         )
         
+        // The sample passes the access token to the SDK and does not store it. In production, get the token from
+        // your own server, which issues it with the Platform API. Never put a Platform API token in the app.
+        let token = (accessTokenTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        SBUGlobals.accessToken = token.isEmpty ? nil : token
+        
         #if INSPECTION
         let region = UserDefaults.loadRegion(type: self.sampleAppType)
         SBUGlobals.apiHost = region.apiHost(appId: appId)
@@ -161,6 +167,7 @@ class AIChatBotSignInViewController: UIViewController {
                 self.view.isUserInteractionEnabled = true
                 
                 if let user = user {
+                    self.accessTokenTextField.text = nil
                     self.saveSignInfo(
                         appId: appId,
                         botId: botId,
@@ -168,10 +175,12 @@ class AIChatBotSignInViewController: UIViewController {
                         nickname: nickname
                     )
                     
-                    UserDefaults.saveSignedSampleApp(type: .chatBot)
+                    UserDefaults.updateSignedSampleApp(type: .chatBot)
 
                     print("SendbirdUIKit.connect: \(user)")
                     self.openViewController(botId: botId)
+                } else {
+                    self.showErrorAlert(title: "Sign-in failed", error: error)
                 }
             }
         })

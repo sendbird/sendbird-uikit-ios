@@ -12,6 +12,7 @@ import SendbirdChatSDK
 final class GeneralSignInViewController: UIViewController {
     @IBOutlet weak var applicationIdTextField: UITextField!
     @IBOutlet weak var userIdTextField: UITextField!
+    @IBOutlet weak var accessTokenTextField: UITextField!
     @IBOutlet weak var nicknameTextField: UITextField!
     @IBOutlet weak var signInButton: UIButton!
     @IBOutlet weak var loadingIndicator: UIActivityIndicatorView!
@@ -66,7 +67,7 @@ final class GeneralSignInViewController: UIViewController {
         }
         
         signInButton.layer.cornerRadius = ViewController.CornerRadius.small.rawValue
-        [applicationIdTextField, userIdTextField, nicknameTextField, regionTextField].forEach {
+        [applicationIdTextField, userIdTextField, accessTokenTextField, nicknameTextField, regionTextField].forEach {
             guard let textField = $0 else { return }
             let paddingView = UIView(frame: CGRect(
                 x: 0,
@@ -145,6 +146,11 @@ final class GeneralSignInViewController: UIViewController {
             nickname: nickname
         )
         
+        // The sample passes the access token to the SDK and does not store it. In production, get the token from
+        // your own server, which issues it with the Platform API. Never put a Platform API token in the app.
+        let token = (accessTokenTextField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        SBUGlobals.accessToken = token.isEmpty ? nil : token
+        
         #if INSPECTION || REGION_SELECTION
         let region = UserDefaults.loadRegion(type: self.sampleAppType)
         SBUGlobals.apiHost = region.apiHost(appId: appId)
@@ -167,16 +173,19 @@ final class GeneralSignInViewController: UIViewController {
                 self.view.isUserInteractionEnabled = true
                 
                 if let user = user {
+                    self.accessTokenTextField.text = nil
                     self.saveSignInfo(
                         appId: appId,
                         userId: userId,
                         nickname: nickname
                     )
-                    UserDefaults.saveSignedSampleApp(type: self.sampleAppType)
+                    UserDefaults.updateSignedSampleApp(type: self.sampleAppType)
                     SBUGlobals.currentUser = SBUUser(user: user)
                     print("SendbirdUIKit.connect: \(user)")
 
                     self.openViewController()
+                } else {
+                    self.showErrorAlert(title: "Sign-in failed", error: error)
                 }
             }
         })
@@ -234,5 +243,49 @@ extension GeneralSignInViewController: UITextFieldDelegate {
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         textField.resignFirstResponder()
         return true
+    }
+}
+
+extension UIViewController {
+    func showErrorAlert(title: String, error: SBError?) {
+        let alert = UIAlertController(
+            title: title,
+            message: error.map { "\($0.localizedDescription) (\($0.code))" },
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+}
+
+/// The scroll view of the sign-in screens. Keeps the text field that is being edited above the keyboard.
+final class SignInScrollView: UIScrollView {
+    override func awakeFromNib() {
+        super.awakeFromNib()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(keyboardWillChangeFrame(_:)),
+            name: UIResponder.keyboardWillChangeFrameNotification,
+            object: nil
+        )
+    }
+
+    @objc private func keyboardWillChangeFrame(_ notification: Notification) {
+        guard let window = window,
+              let keyboardFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+
+        let keyboardTop = window.convert(keyboardFrame, from: window.screen.coordinateSpace).minY
+        let coveredHeight = max(0, convert(bounds, to: window).maxY - keyboardTop)
+        contentInset.bottom = coveredHeight
+        verticalScrollIndicatorInsets.bottom = coveredHeight
+
+        if coveredHeight > 0, let textField = firstResponder(in: self) {
+            scrollRectToVisible(textField.convert(textField.bounds, to: self), animated: true)
+        }
+    }
+
+    private func firstResponder(in view: UIView) -> UIView? {
+        if view.isFirstResponder { return view }
+        return view.subviews.lazy.compactMap { self.firstResponder(in: $0) }.first
     }
 }

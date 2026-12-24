@@ -491,6 +491,7 @@
 		DF2822F72D7BB9D71F5D0BFA /* SBUBaseSelectUserViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11FB93D945F4494129933A7A /* SBUBaseSelectUserViewModel.swift */; };
 		DFB94B0DA7E034C037A5145E /* UIView+SBUIKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89646F3A8EBD382891F16046 /* UIView+SBUIKit.swift */; };
 		E022C39DAE8F104CB09DD281 /* UserDefaults+Ext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E08B9CB2AE173E9D2132006 /* UserDefaults+Ext.swift */; };
+		DC179F1DCA602F049E5A1536 /* SampleUsers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5D93B014DDDF0E3B43F1890 /* SampleUsers.swift */; };
 		E070F2F1374C1A6E8AC712A0 /* UIColor+SBUIKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16160F715B15DD731A2DC946 /* UIColor+SBUIKit.swift */; };
 		E2360246ACA6AE6C006806C0 /* SBUTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46CD946E2CB6D6999543BB33 /* SBUTextView.swift */; };
 		E2892DD4F1FA9CE7B5CE0460 /* BaseMesssage+SBUIKit.Deprecated.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF42E372E23EDCB4C6B9E036 /* BaseMesssage+SBUIKit.Deprecated.swift */; };
@@ -927,6 +928,7 @@
 		9D5761E4159CB8366B6729E9 /* SBUCacheManager.File.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SBUCacheManager.File.swift; sourceTree = "<group>"; };
 		9D71A9CFA36C34EF4264A465 /* ChannelVC_CustomList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelVC_CustomList.swift; sourceTree = "<group>"; };
 		9E08B9CB2AE173E9D2132006 /* UserDefaults+Ext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UserDefaults+Ext.swift"; sourceTree = "<group>"; };
+		C5D93B014DDDF0E3B43F1890 /* SampleUsers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SampleUsers.swift"; sourceTree = "<group>"; };
 		9E4D36D999020A4FE9FD5455 /* MainItemView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainItemView.swift; sourceTree = "<group>"; };
 		9FB9395D284D8A8482576410 /* SBUGroupChannelSettingsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SBUGroupChannelSettingsViewModel.swift; sourceTree = "<group>"; };
 		A15F9FD7B8B1D3F82C9D5BB6 /* SBUMultipleFilesMessageCollectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SBUMultipleFilesMessageCollectionView.swift; sourceTree = "<group>"; };
@@ -1494,6 +1496,7 @@
 				6D7ED4A7D6E59E73E28846C0 /* UILabel+Ext.swift */,
 				22A5B795818DCC12A7EFFCC0 /* UIView+Ext.swift */,
 				9E08B9CB2AE173E9D2132006 /* UserDefaults+Ext.swift */,
+				C5D93B014DDDF0E3B43F1890 /* SampleUsers.swift */,
 			);
 			path = Extension;
 			sourceTree = "<group>";
@@ -3799,6 +3802,7 @@
 				A0875C861E06C0E0796252CE /* UIcolor+Ext.swift in Sources */,
 				F857C6562F46F665A4C788BF /* URL+SBUIKit.swift in Sources */,
 				E022C39DAE8F104CB09DD281 /* UserDefaults+Ext.swift in Sources */,
+				DC179F1DCA602F049E5A1536 /* SampleUsers.swift in Sources */,
 				BA6D6556E19151D810E62156 /* UserInfoTitleView.swift in Sources */,
 				18E798E65CBA3F331117FD2C /* ViewController.swift in Sources */,
 				0E5AD341333AB29022703E9D /* VoiceMessageStatus.swift in Sources */,

@@ -27,17 +27,6 @@ final class AIChatBotViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         
-        let params = ApplicationUserListQueryParams()
-        params.userIdsFilter = [self.botId]
-        let query = SendbirdChat.createApplicationUserListQuery(params: params)
-        query.loadNextPage { users, error in
-            if error != nil {
-                return
-            }
-            guard let bot = users?.first else { return }
-            self.chatBotItemView.titleLabel.text = bot.nickname // ?? "Talk to an AI Chatbot"
-        }
-
         signOutButton.layer.cornerRadius = 4.0
         signOutButton.layer.borderWidth = 1.0
         signOutButton.layer.borderColor = UIColor(named: "signOutButtonBorder")?.cgColor
@@ -52,7 +41,18 @@ final class AIChatBotViewController: UIViewController {
     }
     
     @IBAction func onTapChatBotItemViewButton(_ sender: UIButton) {
-        SendbirdUI.startChatWithAIBot(botId: botId, isDistinct: true)
+        // `SendbirdUI.startChatWithAIBot(botId:isDistinct:)` looks the bot up in the application's user list first,
+        // which needs **Allow retrieving user list**. This opens the same channel without it.
+        let params = GroupChannelCreateParams()
+        params.userIds = [botId]
+        params.isDistinct = true
+        GroupChannel.createChannel(params: params) { [weak self] channel, error in
+            guard let channel = channel else {
+                self?.showErrorAlert(title: "Couldn't start the chat", error: error)
+                return
+            }
+            SendbirdUI.moveToChannel(channelURL: channel.channelURL, basedOnChannelList: false)
+        }
     }
     
     @IBAction func clickSignOutButton(_ sender: Any) {

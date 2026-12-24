@@ -154,6 +154,16 @@ extension UserDefaults {
         userDefault.set(type.rawValue, forKey: SampleInfoKeys.signedSampleApp.rawValue)
     }
     
+    /// Keeps the user signed in after the app restarts, unless the user signed in with an access token.
+    /// The sample does not store the token, so that user enters it again.
+    static func updateSignedSampleApp(type: SampleAppType) {
+        if SBUGlobals.accessToken == nil {
+            saveSignedSampleApp(type: type)
+        } else {
+            removeSignedSampleApp()
+        }
+    }
+    
     static func removeSignedSampleApp() {
         userDefault.set(SampleAppType.none.rawValue, forKey: SampleInfoKeys.signedSampleApp.rawValue)
     }
